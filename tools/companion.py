@@ -121,17 +121,23 @@ class Bridge:
         self.fingerprint = hashlib.sha256(self.sock.getpeercert(binary_form=True)).hexdigest()
         if pinned and pinned != self.fingerprint:
             sys.exit("the bridge's certificate changed; run pair again")
-        self.file = self.sock.makefile("rwb")
+        # Our own buffer: a file from makefile() can't be read again once a read has timed out.
+        self.buf = b""
 
     def send(self, msg):
-        self.file.write((json.dumps(msg, ensure_ascii=False) + "\n").encode())
-        self.file.flush()
+        self.sock.settimeout(10)
+        self.sock.sendall((json.dumps(msg, ensure_ascii=False) + "\n").encode())
 
     def recv(self, timeout):
         """The next message, None when the bridge hung up; socket.timeout when nothing came."""
-        self.sock.settimeout(timeout)
-        line = self.file.readline()
-        return json.loads(line) if line else None
+        while b"\n" not in self.buf:
+            self.sock.settimeout(timeout)
+            data = self.sock.recv(65536)
+            if not data:
+                return None
+            self.buf += data
+        line, self.buf = self.buf.split(b"\n", 1)
+        return json.loads(line)
 
 
 def hello(st):
@@ -144,6 +150,8 @@ def hello(st):
 def show(m):
     if m.get("t") == "art":
         m = {"t": "art", "id": m["id"], "bytes": len(m["data"]) * 3 // 4}
+    elif m.get("t") == "paired":
+        m = {"t": "paired", "token": m["token"][:8] + "…"}   # the whole token stays in bridge.json
     print(json.dumps(m, ensure_ascii=False), flush=True)
 
 

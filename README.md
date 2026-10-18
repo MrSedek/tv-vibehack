@@ -30,10 +30,11 @@ step with screenshots from the TV. If you'd rather do it by hand, the pieces are
 |---|---|
 | [`PROMPT.md`](PROMPT.md) | The prompt. Brand-neutral; the assistant discovers your TV's bloat. |
 | [`launcher/`](launcher/) | The tvOS-style launcher. Edit `app/src/main/res/values/config.xml` for your dock, hidden apps and Live TV package, then run `build-and-install.sh`. |
-| [`launcher/bridge/`](launcher/bridge/) | Companion app that records where you paused in your players (and asks Jellyfin), for the launcher's continue-watching shelf. |
+| [`launcher/bridge/`](launcher/bridge/) | Companion app that records where you paused in your players (and asks Jellyfin), for the launcher's continue-watching shelf. Also serves the phone companion. |
 | [`launcher/measure.sh`](launcher/measure.sh) | Start time, warm return, frame and memory numbers from the TV, for before/after a change. |
 | [`tools/make-keystore.sh`](tools/make-keystore.sh) | One signing key for the launcher and the bridge, kept outside the repo. |
 | [`tools/tv.py`](tools/tv.py) | Pure-Python ADB client (shell, batch, push, pull). Works where the stock `adb` is blocked. |
+| [`tools/companion.py`](tools/companion.py) | Test client for the phone companion: pairs with the TV and the bridge, sends keys and commands, prints what the bridge sends. |
 | [`tools/b64push.py`](tools/b64push.py) | Uploads larger files (APKs) as base64 chunks with an md5 check. |
 | [`tools/disable.sh`](tools/disable.sh), [`tools/restore.sh`](tools/restore.sh) | Apply or undo a debloat list. |
 | [`examples/`](examples/) | Per-TV debloat lists. Add yours, see [CONTRIBUTING.md](CONTRIBUTING.md). |
@@ -130,6 +131,45 @@ tools/venv/bin/python -I tools/tv.py 'am broadcast -n com.gathin.tvbridge/.Confi
 The bridge uses the first enabled user (add `--es jellyfin_user <id>` for another), syncs every
 15 minutes and a few seconds after the Jellyfin app pauses, and forgets the server when sent an
 empty `jellyfin_url`. Any other player that doesn't report what it plays can't appear.
+
+### Phone companion (TV side)
+
+The bridge also serves a phone app: what is playing (in any app with a media session, not only the
+players above), pause and seek, the continue-watching shelf and the list of TV apps. It listens on
+port 47321 over TLS, one JSON message per line, and advertises itself over mDNS as
+`_gathin-tv._tcp` under the TV's name. While no phone is connected that is one waiting thread.
+
+The phone sends keys, text and app launches to the TV's own Android TV Remote service (the one
+Google's TV remote app uses), not through the bridge: that service drops connections that come from
+the TV itself, so an app on the TV can't use it to press keys. The same service is how a phone pairs
+with the bridge, without a second code: after pairing with the Remote service (code on the TV
+screen), the phone asks the bridge for a one-time nonce and opens `tvbridge://pair?n=<nonce>` through
+the Remote service; an invisible activity in the bridge receives the link and the bridge hands that
+connection a token. Shelf items and apps open the same way (`tvbridge://open?k=<key>`,
+`tvbridge://open?app=<package>`).
+
+[`tools/companion.py`](tools/companion.py) plays the phone's part from a computer, for testing:
+
+```bash
+export TV_HOST=192.168.1.50
+tools/venv/bin/python -I tools/companion.py pair-remote    # type the code the TV shows
+tools/venv/bin/python -I tools/companion.py pair           # then pair with the bridge, no code
+tools/venv/bin/python -I tools/companion.py watch          # print what the bridge sends
+tools/venv/bin/python -I tools/companion.py ctl pause      # also: play, toggle, seek MS, skip ±MS, next, prev
+tools/venv/bin/python -I tools/companion.py key HOME       # keys and text go to the Remote service
+```
+
+Forget a paired phone (its id is in the client's `tools/companion-state/bridge.json`), or every
+phone, and switch the server off or back on:
+
+```bash
+tools/venv/bin/python -I tools/tv.py 'am broadcast -n com.gathin.tvbridge/.ConfigReceiver -a com.gathin.tvbridge.CONFIGURE --es forget all'
+tools/venv/bin/python -I tools/tv.py 'am broadcast -n com.gathin.tvbridge/.ConfigReceiver -a com.gathin.tvbridge.CONFIGURE --ez companion false'
+```
+
+At most four phones are connected at once; a phone that stays silent for three minutes is dropped.
+The Remote service client is [androidtvremote2](https://github.com/tronikos/androidtvremote2)
+(Apache 2.0).
 
 ## Talking to the TV by hand
 

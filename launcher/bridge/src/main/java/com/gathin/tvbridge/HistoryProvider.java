@@ -4,7 +4,6 @@ import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -12,8 +11,6 @@ import android.os.ParcelFileDescriptor;
 
 import java.io.File;
 import java.io.FileNotFoundException;
-import java.net.URISyntaxException;
-import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -45,11 +42,10 @@ public class HistoryProvider extends ContentProvider {
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
         if (!isItems(uri)) return null;
         HistoryStore store = HistoryStore.get(getContext());
-        List<String> youtube = Arrays.asList(getContext().getResources().getStringArray(R.array.youtube_apps));
         MatrixCursor c = new MatrixCursor(COLUMNS);
         long id = 0;
         for (WatchItem w : store.items()) {
-            Intent open = resumeIntent(w, youtube);
+            Intent open = ResumeIntents.forItem(getContext(), w);
             if (open == null) continue;   // app uninstalled or disabled
             String hash = HistoryStore.hash(w.key());
             File art = store.artFileForHash(hash);
@@ -77,29 +73,6 @@ public class HistoryProvider extends ContentProvider {
         }
         File f = HistoryStore.get(getContext()).artFileForHash(seg.get(1));
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
-    }
-
-    /**
-     * The intent a source prepared (Jellyfin opens the item's page), else a YouTube link that SmartTube
-     * reopens at the saved second, else the app's own launch intent.
-     */
-    private Intent resumeIntent(WatchItem w, List<String> youtube) {
-        PackageManager pm = getContext().getPackageManager();
-        if (w.intentUri != null) {
-            try {
-                Intent i = Intent.parseUri(w.intentUri, Intent.URI_INTENT_SCHEME);
-                if (i.resolveActivity(pm) != null) return i;
-            } catch (URISyntaxException ignored) {
-            }
-        }
-        if (youtube.contains(w.pkg) && w.mediaId != null && w.mediaId.matches("[A-Za-z0-9_-]{6,20}")) {
-            String url = "https://www.youtube.com/watch?v=" + w.mediaId;
-            if (w.positionMs >= 1000) url += "&t=" + (w.positionMs / 1000) + "s";
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(w.pkg);
-            if (i.resolveActivity(pm) != null) return i;
-        }
-        Intent launch = pm.getLeanbackLaunchIntentForPackage(w.pkg);
-        return launch != null ? launch : pm.getLaunchIntentForPackage(w.pkg);
     }
 
     private static boolean isItems(Uri uri) {

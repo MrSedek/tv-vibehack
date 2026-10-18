@@ -1,6 +1,9 @@
 package com.gathin.tvbridge;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.util.Log;
 
@@ -15,7 +18,42 @@ public class TrampolineActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        Log.i(TAG, "trampoline " + getIntent().getDataString());
+        String uri = getIntent().getDataString();
+        TrampolineLink link = TrampolineLink.parse(uri);
+        if (link == null || link.kind != TrampolineLink.Kind.PAIR) Log.i(TAG, "trampoline " + uri);
+        if (link == null) {
+            Log.i(TAG, "trampoline: not a link of ours");
+        } else if (link.kind == TrampolineLink.Kind.PAIR) {
+            Log.i(TAG, "trampoline: pair link, no server yet");
+        } else {
+            open(link.kind == TrampolineLink.Kind.OPEN_KEY ? shelfItem(link.value) : app(link.value), uri);
+        }
         finish();
+    }
+
+    private void open(Intent intent, String uri) {
+        if (intent == null) {
+            Log.i(TAG, "trampoline: nothing to open for " + uri);
+            return;
+        }
+        try {
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Log.w(TAG, "trampoline: could not open " + uri, e);
+        }
+    }
+
+    private Intent shelfItem(String key) {
+        for (WatchItem w : HistoryStore.get(this).items()) {
+            if (w.key().equals(key)) return ResumeIntents.forItem(this, w);
+        }
+        return null;
+    }
+
+    private Intent app(String pkg) {
+        if (pkg.startsWith("com.gathin.")) return null;
+        PackageManager pm = getPackageManager();
+        Intent launch = pm.getLeanbackLaunchIntentForPackage(pkg);
+        return launch != null ? launch : pm.getLaunchIntentForPackage(pkg);
     }
 }

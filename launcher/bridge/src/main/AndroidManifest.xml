@@ -38,6 +38,20 @@
             </intent-filter>
         </receiver>
 
+        <!-- tvbridge:// links from the phone companion, opened by the TV's Remote service. -->
+        <activity
+            android:name=".TrampolineActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:noHistory="true"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tvbridge" />
+            </intent-filter>
+        </activity>
+
         <provider
             android:name=".HistoryProvider"
             android:authorities="com.gathin.tvbridge.history"

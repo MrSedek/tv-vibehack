@@ -13,8 +13,8 @@ android {
         applicationId 'com.gathin.tvbridge'
         minSdk 26
         targetSdk 29
-        versionCode 2
-        versionName '1.1'
+        versionCode 3
+        versionName '1.2'
     }
 
     signingConfigs {
@@ -44,7 +44,9 @@ android {
     lint {
         // Sideloaded over adb, never on Google Play; targetSdk 29 keeps the package-visibility rules of
         // Android 10, which the launcher's app list and the bridge's resume intents rely on.
-        disable 'ExpiredTargetSdkVersion'
+        // The bridge has no screen of its own; its one activity is an invisible stop for tvbridge:// links
+        // and must not show up among the TV's apps.
+        disable 'ExpiredTargetSdkVersion', 'MissingLeanbackLauncher'
     }
 }
 

@@ -1,6 +1,7 @@
 tools/venv/
 tools/adbkey/
 tools/__pycache__/
+tools/companion-state/
 launcher/.gradle/
 launcher/build/
 launcher/app/build/

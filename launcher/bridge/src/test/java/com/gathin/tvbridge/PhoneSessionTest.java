@@ -13,10 +13,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 public class PhoneSessionTest {
 
-    static final class FakeHost implements PhoneSession.Host {
+    static class FakeHost implements PhoneSession.Host {
         NowState now = NowState.IDLE;
         boolean controls = true;
         String lastAction;
@@ -171,5 +173,50 @@ public class PhoneSessionTest {
     public void pushNowIsSilentBeforeAuth() {
         session.pushNow(NowState.IDLE);
         assertTrue(out.isEmpty());
+    }
+
+    @Test
+    public void secondHelloBeforePairingIsABadRequest() throws Exception {
+        session.onLine(HELLO + "}");
+        session.onLine(HELLO + "}");
+        assertEquals(Arrays.asList("pair", "err"), types());
+        assertEquals("bad_request", last().getString("code"));
+    }
+
+    @Test
+    public void closedSessionIgnoresLines() {
+        session.markClosed();
+        session.onLine("{\"t\":\"ping\"}");
+        assertTrue(out.isEmpty());
+    }
+
+    @Test(timeout = 10_000)
+    public void pushNowDoesNotWaitForASlowRequest() throws Exception {
+        CountDownLatch inApps = new CountDownLatch(1), release = new CountDownLatch(1);
+        FakeHost slow = new FakeHost() {
+            @Override
+            public List<Wire.AppItem> apps() {
+                inApps.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException ignored) {
+                }
+                return new ArrayList<>();
+            }
+        };
+        List<String> lines = Collections.synchronizedList(new ArrayList<>());
+        PhoneSession s = new PhoneSession(registry, slow, lines::add, () -> { });
+        s.onLine(HELLO + ",\"token\":\"" + registry.issueToken("p1", "Galaxy") + "\"}");
+        Thread reader = new Thread(() -> s.onLine("{\"t\":\"get\",\"what\":\"apps\"}"));
+        reader.start();
+        assertTrue(inApps.await(2, TimeUnit.SECONDS));
+        Thread pusher = new Thread(() -> s.pushNow(NowState.IDLE));
+        pusher.start();
+        pusher.join(1_000);
+        boolean pushed = !pusher.isAlive();
+        release.countDown();
+        reader.join(1_000);
+        pusher.join(1_000);
+        assertTrue("pushNow waited for a request that was still running", pushed);
     }
 }

@@ -81,7 +81,8 @@ final class Wire {
                 if (m.name.codePointCount(0, m.name.length()) > 64) {
                     m.name = m.name.substring(0, m.name.offsetByCodePoints(0, 64));
                 }
-                m.token = o.has("token") ? o.optString("token") : null;
+                // isNull covers a missing token and an explicit "token": null alike.
+                m.token = o.isNull("token") ? null : o.optString("token");
                 break;
             case "ctl":
                 m.action = o.optString("a");

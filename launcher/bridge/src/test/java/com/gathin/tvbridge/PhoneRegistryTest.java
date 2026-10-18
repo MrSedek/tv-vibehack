@@ -104,4 +104,13 @@ public class PhoneRegistryTest {
         String t = reg.issueToken("p1", "Galaxy");
         assertTrue(new PhoneRegistry(store, new SecureRandom(), () -> now).check("p1", t));
     }
+
+    @Test
+    public void keepsAtMostThirtyTwoPendingNonces() {
+        String first = reg.newNonce("first");
+        String last = null;
+        for (int i = 0; i < 32; i++) last = reg.newNonce("other" + i);
+        assertNull(reg.takeNonce(first));
+        assertEquals("other31", reg.takeNonce(last));
+    }
 }

@@ -115,4 +115,9 @@ public class WireTest {
         Arrays.fill(big, (byte) 'a');
         Wire.readLine(new ByteArrayInputStream(big));
     }
+
+    @Test
+    public void nullTokenMeansNoToken() throws Exception {
+        assertNull(Wire.parse("{\"t\":\"hello\",\"v\":1,\"id\":\"p1\",\"name\":\"G\",\"token\":null}").token);
+    }
 }

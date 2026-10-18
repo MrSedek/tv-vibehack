@@ -30,10 +30,11 @@ final class PhoneSession {
     private final Host host;
     private final Consumer<String> out;
     private final Runnable close;
-    private String id;
+    // Volatile so pushes from the main thread never wait on the lock a slow request holds.
+    private volatile String id;
     private String name;
-    private boolean authed;
-    private boolean closed;
+    private volatile boolean authed;
+    private volatile boolean closed;
 
     PhoneSession(PhoneRegistry registry, Host host, Consumer<String> out, Runnable close) {
         this.registry = registry;
@@ -43,6 +44,7 @@ final class PhoneSession {
     }
 
     synchronized void onLine(String line) {
+        if (closed) return;
         Wire.Incoming m;
         try {
             m = Wire.parse(line);
@@ -72,32 +74,34 @@ final class PhoneSession {
     synchronized void completePairing() {
         if (closed || authed || id == null) return;
         out.accept(Wire.paired(registry.issueToken(id, name)));
-        authed = true;
         welcome();
+        authed = true;
     }
 
-    synchronized void markClosed() {
+    void markClosed() {
         closed = true;
     }
 
-    synchronized boolean isAuthed() {
+    boolean isAuthed() {
         return authed;
     }
 
-    synchronized String phoneId() {
+    String phoneId() {
         return id;
     }
 
-    synchronized void pushNow(NowState s) {
+    /** Not synchronized: a request still being answered must not hold up pushes to this phone. */
+    void pushNow(NowState s) {
         if (authed && !closed) out.accept(now(s));
     }
 
-    synchronized void pushShelf(List<Wire.ShelfItem> items) {
+    void pushShelf(List<Wire.ShelfItem> items) {
         if (authed && !closed) out.accept(Wire.shelf(items));
     }
 
     private void hello(Wire.Incoming m) {
-        if (authed) {
+        // One hello per connection: a second one would mint another nonce.
+        if (authed || id != null) {
             out.accept(Wire.err("bad_request"));
             return;
         }
@@ -106,8 +110,8 @@ final class PhoneSession {
         if (m.token == null) {
             out.accept(Wire.pair(registry.newNonce(this)));
         } else if (registry.check(id, m.token)) {
-            authed = true;
             welcome();
+            authed = true;
         } else {
             refuse();
         }

@@ -17,6 +17,8 @@ import java.util.function.LongSupplier;
 final class PhoneRegistry {
 
     static final long NONCE_TTL_MS = 60_000;
+    /** Pending nonces kept at most; the oldest goes first, so no client can grow the map. */
+    static final int MAX_PENDING = 32;
     private static final String TOKEN = "token.";
     private static final String NAME = "name.";
 
@@ -57,6 +59,10 @@ final class PhoneRegistry {
         long now = clock.getAsLong();
         for (Iterator<Pending> it = nonces.values().iterator(); it.hasNext(); ) {
             if (expired(it.next(), now)) it.remove();
+        }
+        for (Iterator<String> it = nonces.keySet().iterator(); nonces.size() >= MAX_PENDING; ) {
+            it.next();
+            it.remove();
         }
         String nonce = randomHex(16);
         nonces.put(nonce, new Pending(owner, now));

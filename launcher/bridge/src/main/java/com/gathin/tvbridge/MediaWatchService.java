@@ -39,14 +39,21 @@ public class MediaWatchService extends NotificationListenerService {
     private MediaSessionManager sessions;
     private Set<String> watched;
     private Set<String> youtube;
-    /** Every app's sessions, for the phone companion. */
-    private NowSource nowSource;
+    /** Every app's sessions, for the phone companion; null while the listener is off. */
+    private static volatile NowSource nowSource;
+
+    static NowSource nowSource() {
+        return nowSource;
+    }
 
     @Override
     public void onListenerConnected() {
         watched = new HashSet<>(Arrays.asList(getResources().getStringArray(R.array.watched_apps)));
         youtube = new HashSet<>(Arrays.asList(getResources().getStringArray(R.array.youtube_apps)));
-        nowSource = new NowSource(this, handler, new ArtCache(ArtCache.CAPACITY), () -> { });
+        nowSource = new NowSource(getApplicationContext(), handler, new ArtCache(ArtCache.CAPACITY), () -> {
+            CompanionServer server = CompanionServer.running();
+            if (server != null) server.nowChanged();
+        });
         sessions = getSystemService(MediaSessionManager.class);
         ComponentName me = new ComponentName(this, MediaWatchService.class);
         try {
@@ -57,6 +64,7 @@ public class MediaWatchService extends NotificationListenerService {
             Log.w(TAG, "no access to media sessions; is the listener allowed?", e);
         }
         JellyfinSync.get(this).start();
+        if (CompanionServer.enabled(this)) CompanionServer.start(this, nowSource);
     }
 
     @Override
@@ -64,6 +72,7 @@ public class MediaWatchService extends NotificationListenerService {
         if (sessions != null) sessions.removeOnActiveSessionsChangedListener(sessionsListener);
         for (Tracked t : tracked.values()) t.end();
         tracked.clear();
+        CompanionServer.stop();
         if (nowSource != null) nowSource.release();
         nowSource = null;
         JellyfinSync.get(this).stop();

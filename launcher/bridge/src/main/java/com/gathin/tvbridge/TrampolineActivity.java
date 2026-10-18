@@ -24,7 +24,9 @@ public class TrampolineActivity extends Activity {
         if (link == null) {
             Log.i(TAG, "trampoline: not a link of ours");
         } else if (link.kind == TrampolineLink.Kind.PAIR) {
-            Log.i(TAG, "trampoline: pair link, no server yet");
+            CompanionServer server = CompanionServer.running();
+            if (server != null) server.deliverNonce(link.value);
+            else Log.i(TAG, "trampoline: pair link while the companion server is off");
         } else {
             open(link.kind == TrampolineLink.Kind.OPEN_KEY ? shelfItem(link.value) : app(link.value), uri);
         }

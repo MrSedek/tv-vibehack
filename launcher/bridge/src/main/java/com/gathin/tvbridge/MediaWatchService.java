@@ -39,11 +39,14 @@ public class MediaWatchService extends NotificationListenerService {
     private MediaSessionManager sessions;
     private Set<String> watched;
     private Set<String> youtube;
+    /** Every app's sessions, for the phone companion. */
+    private NowSource nowSource;
 
     @Override
     public void onListenerConnected() {
         watched = new HashSet<>(Arrays.asList(getResources().getStringArray(R.array.watched_apps)));
         youtube = new HashSet<>(Arrays.asList(getResources().getStringArray(R.array.youtube_apps)));
+        nowSource = new NowSource(this, handler, new ArtCache(ArtCache.CAPACITY), () -> { });
         sessions = getSystemService(MediaSessionManager.class);
         ComponentName me = new ComponentName(this, MediaWatchService.class);
         try {
@@ -61,10 +64,13 @@ public class MediaWatchService extends NotificationListenerService {
         if (sessions != null) sessions.removeOnActiveSessionsChangedListener(sessionsListener);
         for (Tracked t : tracked.values()) t.end();
         tracked.clear();
+        if (nowSource != null) nowSource.release();
+        nowSource = null;
         JellyfinSync.get(this).stop();
     }
 
     private void onSessionsChanged(List<MediaController> controllers) {
+        if (nowSource != null) nowSource.update(controllers != null ? controllers : new ArrayList<>());
         Set<MediaSession.Token> alive = new HashSet<>();
         if (controllers != null) {
             for (MediaController c : controllers) {
@@ -172,7 +178,7 @@ public class MediaWatchService extends NotificationListenerService {
         return ta == null ? tb == null : ta.equals(tb);
     }
 
-    private static String firstText(MediaMetadata md, String... keys) {
+    static String firstText(MediaMetadata md, String... keys) {
         for (String k : keys) {
             CharSequence v = md.getText(k);
             if (v != null && v.length() > 0) return v.toString();
@@ -180,7 +186,7 @@ public class MediaWatchService extends NotificationListenerService {
         return null;
     }
 
-    private static Bitmap firstBitmap(MediaMetadata md) {
+    static Bitmap firstBitmap(MediaMetadata md) {
         for (String k : new String[]{MediaMetadata.METADATA_KEY_DISPLAY_ICON, MediaMetadata.METADATA_KEY_ART,
                 MediaMetadata.METADATA_KEY_ALBUM_ART}) {
             Bitmap b = md.getBitmap(k);

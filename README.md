@@ -108,8 +108,9 @@ free of background services; the bridge goes online only for thumbnails, YouTube
 Jellyfin.
 
 `build-and-install.sh` installs the bridge first and enables it with
-`cmd notification allow_listener com.gathin.tvbridge/com.gathin.tvbridge.MediaWatchService`;
-`BRIDGE=0` skips it. The launcher reads the history through a content provider guarded by a
+`cmd notification allow_listener com.gathin.tvbridge/com.gathin.tvbridge.MediaWatchService`, and
+gives it usage access (`appops set com.gathin.tvbridge GET_USAGE_STATS allow`) so it can tell which
+app is in front; `BRIDGE=0` skips it. The launcher reads the history through a content provider guarded by a
 signature permission, so both APKs must be signed with the same key (see Signing above). The
 watched players are listed in
 [`launcher/bridge/src/main/res/values/config.xml`](launcher/bridge/src/main/res/values/config.xml).
@@ -120,7 +121,7 @@ What each gives, as tested on a Xiaomi TV Stick 4K:
 | SmartTube | Title, channel, thumbnail, progress | Reopens the video at the saved second |
 | VK Video | Progress only; its banner stands in for the thumbnail | Opens VK, which shows its own "continue" row |
 | Jellyfin | Films and episodes from the server's Resume and Next up lists, with artwork and progress from every device | Opens the item's page in the Jellyfin app |
-| HDrezka (AstroApps) | Nothing: no media session at all | — |
+| HDrezka (AstroApps) | Nothing: no media session at all (the phone still shows and drives it, see below) | — |
 
 **Jellyfin** needs the server address and an API key (Dashboard → API Keys), handed to the bridge
 once over adb; the bridge's settings receiver accepts only the adb shell:
@@ -167,6 +168,35 @@ phone, and switch the server off or back on:
 tools/venv/bin/python -I tools/tv.py 'am broadcast -n com.gathin.tvbridge/.ConfigReceiver -a com.gathin.tvbridge.CONFIGURE --es forget all'
 tools/venv/bin/python -I tools/tv.py 'am broadcast -n com.gathin.tvbridge/.ConfigReceiver -a com.gathin.tvbridge.CONFIGURE --ez companion false'
 ```
+
+While a phone is paired, the bridge keeps the stick on the network with the TV off, so the phone
+can turn the TV on (see the phone's **TV on and off** below). The stick's firmware suspends it a
+second and a half after it goes to sleep, Wi-Fi and all, and ignores every app's wake lock while it
+sleeps; so on each screen-off the bridge wakes the stick straight back up, while the screen-off
+broadcast still holds the suspend off. A wake-up from an app is not a key press, so the stick sends
+no One Touch Play and the TV stays off; going to sleep first has paused whatever played. The stick
+then sits on the screensaver with the TV off; its SoC measured 39–44 °C that way against 44–48 °C
+with the TV on. The TV sends `<Standby>` several times as it turns off (at once, about 15 s later,
+about two minutes later), and the bridge answers each, up to 20 in five minutes. To let the stick
+sleep with the TV again (the phone then shows "TV is asleep" and can't turn it on):
+
+```bash
+tools/venv/bin/python -I tools/tv.py 'am broadcast -n com.gathin.tvbridge/.ConfigReceiver -a com.gathin.tvbridge.CONFIGURE --ez keep_awake false'
+```
+
+For the phone's power button to turn the TV off as well, the stick has to send `<Standby>` to the
+TV when it goes to sleep (HDMI-CEC "auto device off"; it also turns the TV off when the stick
+sleeps on its own):
+
+```bash
+tools/venv/bin/python -I tools/tv.py 'settings put global hdmi_control_auto_device_off_enabled 1'
+```
+
+What didn't work, measured on 2026-10-19: a wake lock held by the bridge (the firmware's
+PowerManagerService drops the CPU suspend blocker whenever the stick sleeps); Wake-on-WLAN (the
+MediaTek driver supports it but keeps it off, and SELinux stops adb from writing to its
+`/proc/net/wlan/driver`); Wake-on-BLE (the stick wakes for its Xiaomi remote, but no BLE
+advertisement from the phone woke it).
 
 Forgetting a phone while that phone is connected currently crashes the bridge (a TV-side bug,
 being fixed).
@@ -226,19 +256,48 @@ shade. One UI takes the card from the app's `connectedDevice` foreground service
 the Now Bar reaches the TV in about 0.4 s. While nothing plays, the notification is a quiet "TV
 connected".
 
+HDrezka tells Android nothing about what it plays, so the bridge works it out: HDrezka is in front
+(usage access) and one of the stick's media players is playing (the started players an app is told
+about). The card then says "HDrezka", playing or paused, with its banner and ±10 s, but no title
+and no progress bar. Its buttons go to HDrezka as media keys through the TV's Remote service (Play/
+Pause, Fast Forward and Rewind move it 10 s), not through the bridge: from a tap on the phone to
+HDrezka pausing took 0.14 s, and the card follows within 0.02 s of that (2026-10-19). Other players
+like it are listed as `key_players` in the bridge's
+[`config.xml`](launcher/bridge/src/main/res/values/config.xml).
+
 **Remote.** A touchpad (swipe for the arrows, tap for OK, long press for a long OK), Back, Home,
 volume, mute, power, and the phone's keyboard for the TV's text fields. A swipe or a button press
 is on the wire 8–19 ms after the touch. Cyrillic typing works: the TV's input method appends
 whatever it gets, so the phone sends each edit as text to add and DEL presses. **Apps** opens any
 app on the TV; **Continue** is the launcher's shelf and reopens a video where it was left.
 
+**TV on and off.** With the TV off, the bridge keeps the stick on the network (see the bridge
+above), so the phone can turn it on: Home on the stick sends HDMI-CEC One Touch Play, and the TV
+comes on about four seconds later. The power key turns it off. Three places do this: the **TV**
+tile in quick settings (add it from the Remote tab with "Add the TV tile to quick settings"; it is
+lit while the TV is on, a tap turns it off or on, a long press opens the app), the quiet
+notification, which says "TV is off" with a **Turn on** button, and the Remote tab, which shows a
+large **Turn the TV on** button. The stick can't ask the TV whether it is on, so the bridge tells
+the phones (a `tv` message): off once it has woken the stick after the TV turned off, on when
+something starts playing or a phone has turned the TV on. Tested on 2026-10-19 with the tile and
+the notification.
+
 What it can't do:
 
-- The volume rocker on the locked phone does not reach the TV on One UI 9. Use the volume buttons
-  in the app.
-- When the TV is off, the stick stays powered but leaves Wi-Fi. The phone shows "TV is asleep"
-  («ТВ спит») and reconnects within a second of the stick announcing itself over mDNS once the TV
-  is back on. The phone cannot wake the TV from standby.
+- The phone's volume rocker always sets the phone's own volume: the card's media session is a
+  local one, since One UI hands the rocker to a session that offers a device volume. The TV's volume
+  is on the Remote tab.
+- Those volume buttons change the stick's own volume, not the TV's. The stick's firmware passes them
+  to the TV over HDMI-CEC only while its audio HAL reports `hal_param_cec_control_tv=1`
+  (`passthroughToTv ... not in passthrough audio format` in its log otherwise). The HAL keeps that
+  at 0 whatever the output format (Auto, passthrough, or everything encoded to Dolby Digital) and
+  won't take it from an app (tried 2026-10-19), so leave the stick at full volume and set the TV's
+  with its own remote.
+- A TV turned on with its own remote counts as off until something plays: the tile says "Off",
+  and a tap on it presses Home, which only opens the home screen.
+- With the bridge's `keep_awake` off, or with the stick unplugged, the stick leaves Wi-Fi when the
+  TV is off. The phone then shows "TV is asleep" («ТВ спит»), can't turn the TV on, and reconnects
+  within a second of the stick announcing itself over mDNS once the TV is back on.
 - Another Wi-Fi that hands out exactly what home does (the same subnet, gateway, DHCP and DNS
   servers and search domain, and no other IPv6 router) looks like home. There the phone shows "TV
   is asleep" until it leaves that network.

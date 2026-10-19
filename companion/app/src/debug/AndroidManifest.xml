@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+
+    <application>
+        <!-- A fake playing card, to see what One UI puts in the Now Bar for each service type.
+             adb's shell may not start a service that isn't exported, so it is exported behind DUMP,
+             which the shell holds and other apps can't get. -->
+        <service
+            android:name=".NowBarProbeService"
+            android:exported="true"
+            android:foregroundServiceType="connectedDevice|mediaPlayback"
+            android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

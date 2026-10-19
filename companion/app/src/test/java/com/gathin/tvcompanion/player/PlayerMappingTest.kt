@@ -2,6 +2,7 @@ package com.gathin.tvcompanion.player
 
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.session.CommandButton
 import com.gathin.tvcompanion.bridge.Ctl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -52,4 +53,18 @@ class PlayerMappingTest {
         assertEquals(Ctl("seek", 42_000), PlayerMapping.ctl(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, 42_000))
         assertNull(PlayerMapping.ctl(Player.COMMAND_SEEK_TO_DEFAULT_POSITION, 0))
     }
+    // Slots go by the kind of button, not by its place in the list (controller ruling for Task 9).
+    @Test fun aLoneNextTakesTheForwardSlot() =
+        assertEquals(listOf(CommandButton.SLOT_FORWARD), PlayerMapping.slots(PlayerMapping.buttons(m(Playback.PLAYING, can = setOf("next")))))
+    @Test fun aLonePrevTakesTheBackSlot() =
+        assertEquals(listOf(CommandButton.SLOT_BACK), PlayerMapping.slots(listOf(SlotButton.PREV)))
+    @Test fun tenSecondButtonsTakeBothSlotsWithoutNextAndPrev() = assertEquals(
+        listOf(CommandButton.SLOT_BACK, CommandButton.SLOT_FORWARD),
+        PlayerMapping.slots(listOf(SlotButton.SKIP_BACK_10, SlotButton.SKIP_FORWARD_10)))
+    @Test fun theFirstOfEachKindTakesItsSlotTheRestGoToTheMenu() = assertEquals(
+        listOf(CommandButton.SLOT_BACK, CommandButton.SLOT_FORWARD, CommandButton.SLOT_OVERFLOW, CommandButton.SLOT_OVERFLOW),
+        PlayerMapping.slots(PlayerMapping.buttons(m(Playback.PLAYING, can = setOf("pause", "seek", "next", "prev")))))
+    @Test fun nextWithSeekPutsTheBackSkipInTheBackSlot() = assertEquals(
+        listOf(CommandButton.SLOT_BACK, CommandButton.SLOT_FORWARD, CommandButton.SLOT_OVERFLOW),
+        PlayerMapping.slots(PlayerMapping.buttons(m(Playback.PLAYING, can = setOf("seek", "next")))))
 }

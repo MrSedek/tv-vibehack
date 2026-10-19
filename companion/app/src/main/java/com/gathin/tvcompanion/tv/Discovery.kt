@@ -63,6 +63,29 @@ class TvFinder(ctx: Context) {
     /** Every bridge on the network, for when the TV's address has changed. */
     suspend fun bridges(timeoutMs: Long = 3_000): List<Found> = browse(Discovery.BRIDGE_TYPE, timeoutMs)
 
+    /**
+     * Browses for bridges until the result is closed, without resolving them: [onFound] gets the
+     * instance name of each one that shows up, on NsdManager's thread. Meant for a TV in standby,
+     * whose stick announces its bridge again when it is back on the network.
+     */
+    fun watchBridges(onFound: (String) -> Unit): AutoCloseable {
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onServiceFound(info: NsdServiceInfo) = onFound(info.serviceName)
+
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                Log.i(TAG, "discovery of $serviceType failed: $errorCode")
+            }
+
+            override fun onServiceLost(info: NsdServiceInfo) = Unit
+            override fun onDiscoveryStarted(serviceType: String) = Unit
+            override fun onDiscoveryStopped(serviceType: String) = Unit
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+        }
+        nsd.discoverServices(Discovery.BRIDGE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
+        // Throws when discovery never started, which onStartDiscoveryFailed has already said.
+        return AutoCloseable { runCatching { nsd.stopServiceDiscovery(listener) } }
+    }
+
     /** Browses for [type] for [timeoutMs], resolving each new service as it shows up. */
     private suspend fun browse(type: String, timeoutMs: Long): List<Found> {
         val seen = Channel<NsdServiceInfo>(Channel.UNLIMITED)

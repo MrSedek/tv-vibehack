@@ -1,7 +1,10 @@
 package com.gathin.tvcompanion.player
 
+import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CommandButton
 import com.gathin.tvcompanion.bridge.Ctl
 
 /** A button beside play/pause; [PlayerMapping.buttons] lists the back slot's first, then the forward slot's, then the menu's. */
@@ -73,6 +76,23 @@ object PlayerMapping {
             if (SlotButton.SKIP_FORWARD_10 !in out) out += SlotButton.SKIP_FORWARD_10
         }
         return out
+    }
+
+    /**
+     * The [CommandButton] slot of each of [buttons], by its kind rather than its place in the list:
+     * the first PREV or SKIP_BACK_10 takes the back slot, the first NEXT or SKIP_FORWARD_10 the
+     * forward slot, the rest go to the overflow menu. [buttons] can hold NEXT alone.
+     */
+    @OptIn(UnstableApi::class)
+    fun slots(buttons: List<SlotButton>): List<Int> {
+        var back = false
+        var forward = false
+        return buttons.map { b ->
+            when (b) {
+                SlotButton.PREV, SlotButton.SKIP_BACK_10 -> if (back) CommandButton.SLOT_OVERFLOW else CommandButton.SLOT_BACK.also { back = true }
+                SlotButton.NEXT, SlotButton.SKIP_FORWARD_10 -> if (forward) CommandButton.SLOT_OVERFLOW else CommandButton.SLOT_FORWARD.also { forward = true }
+            }
+        }
     }
 
     /**

@@ -8,6 +8,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- The link service starts after a reboot and when Wi-Fi comes up, with the app closed; the
+         system allows that only to an app exempt from battery optimisation, which the setup asks for. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- mDNS: finding the TV, and noticing its stick back on the network after standby. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- allowBackup="false" stops cloud backup only; the extraction rules stop device-to-device
          transfer too, so the bridge's token and pinned certificate never leave this phone. -->
@@ -30,5 +36,24 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".service.TvLinkService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <receiver
+            android:name=".service.StartReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Woken through the PendingIntent WifiWatch.registerWakeups hands the system. -->
+        <receiver
+            android:name=".service.WifiUpReceiver"
+            android:exported="false" />
     </application>
 </manifest>

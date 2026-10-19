@@ -21,4 +21,8 @@ class TvVolumeTest {
         assertEquals(RemoteKeyCode.KEYCODE_VOLUME_UP to 1, v.keysToReach(20)); assertEquals(15, v.level)
     }
     @Test fun sameLevelSendsNothing() = assertNull(TvVolume().keysToReach(10))
+    @Test fun snapshotReadsLevelScaleAndMuteTogether() {
+        val v = TvVolume(); v.reported(level = 7, max = 15, muted = true)
+        assertEquals(TvVolume.Snapshot(level = 7, max = 15, muted = true), v.snapshot())
+    }
 }

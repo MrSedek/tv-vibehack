@@ -81,7 +81,17 @@ class BridgeClient(
     @Volatile var lastHomeAt: Long = 0
         private set
 
+    /**
+     * Set while the TV is in standby, which takes its stick off the network: failed attempts are
+     * then a minute apart, and the bridge is not looked for at other addresses. [retryNow] tries at
+     * once when the stick shows up again.
+     */
+    @Volatile var asleep: Boolean = false
+
     private val arts = ArtCache()
+
+    /** Ends the pause before the next attempt; a wake-up sent during an attempt ends the pause after it. */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
 
     /** Guards [loop], [live] and every change of [link]. */
     private val lock = Any()
@@ -117,6 +127,11 @@ class BridgeClient(
         }
     }
 
+    /** Tries the bridge at once if the client is waiting to try again; otherwise the next pause is skipped. */
+    fun retryNow() {
+        wake.trySend(Unit)
+    }
+
     /** Sends a player command to the bridge; it is dropped while the phone is not [Link.HOME]. */
     fun control(c: Ctl) {
         if (send(BridgeWire.ctl(c))) Log.i(TAG, "ctl ${c.action}") else Log.i(TAG, "ctl ${c.action} dropped: not home")
@@ -150,14 +165,16 @@ class BridgeClient(
     }
 
     /**
-     * Connects, serves and connects again after [Reconnect.delayMs] until cancelled. When the stored
-     * address does not answer, looks for the bridge at another one; a certificate other than the
-     * pinned one stops it.
+     * Connects, serves and connects again after [Reconnect.delayMs] until cancelled, or a minute
+     * later while [asleep]. When the stored address does not answer, looks for the bridge at another
+     * one, except while [asleep]; a certificate other than the pinned one stops it.
      */
     private suspend fun keepConnected() {
         val job = currentCoroutineContext().job
         var attempt = 0
         while (true) {
+            // A wake-up from before this attempt is spent; one that comes during it skips the pause after it.
+            wake.tryReceive()
             val host = store.host
             if (host == null) {
                 publish(job, Link.OFF)
@@ -179,7 +196,7 @@ class BridgeClient(
             if (!publish(job, Link.CONNECTING)) return
             // A connection the session hung up on has said why already.
             if (!c.hungUp) Log.i(TAG, "bridge lost: $lost")
-            if (!c.connected) {
+            if (!c.connected && !asleep) {
                 val moved = moved(host)
                 if (moved != null) {
                     store.host = moved
@@ -188,9 +205,9 @@ class BridgeClient(
                 }
             }
             if (c.home) attempt = 0
-            val ms = Reconnect.delayMs(attempt++)
+            val ms = if (asleep) Reconnect.ASLEEP_RETRY_MS else Reconnect.delayMs(attempt++)
             Log.i(TAG, "bridge retry in $ms")
-            delay(ms)
+            withTimeoutOrNull(ms) { wake.receive() }
         }
     }
 
@@ -244,29 +261,7 @@ class BridgeClient(
         } catch (e: Exception) {
             return null
         }
-        return found.map { it.host }.distinct().firstOrNull { it != from && answers(it, pin) }
-    }
-
-    /** Whether the bridge at [host] completes a handshake with the certificate [pin]ned. */
-    private suspend fun answers(host: String, pin: String): Boolean = try {
-        sockets().createSocket().use { plain ->
-            plain.closeOnCancel { handshake(plain, host, PinnedTrustManager(pin)) }
-            true
-        }
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        false
-    }
-
-    /** TLS to the bridge at [host] over [plain], trusting what [trust] does: its pinned certificate, nothing else. */
-    private fun handshake(plain: Socket, host: String, trust: PinnedTrustManager): SSLSocket {
-        plain.connect(InetSocketAddress(host, PORT), CONNECT_TIMEOUT_MS)
-        val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
-        val tls = context.socketFactory.createSocket(plain, host, PORT, true) as SSLSocket
-        tls.soTimeout = HANDSHAKE_TIMEOUT_MS
-        tls.startHandshake()
-        return tls
+        return found.map { it.host }.distinct().firstOrNull { it != from && answers(sockets(), it, pin) }
     }
 
     /**
@@ -345,15 +340,40 @@ class BridgeClient(
         }
     }
 
-    private companion object {
-        const val PORT = 47321
-        const val CONNECT_TIMEOUT_MS = 5_000
-        const val HANDSHAKE_TIMEOUT_MS = 10_000
+    companion object {
+        private const val PORT = 47321
+        private const val CONNECT_TIMEOUT_MS = 5_000
+        private const val HANDSHAKE_TIMEOUT_MS = 10_000
         /** A minute between pings and the bridge's answer to each, with room to spare. */
-        const val SILENCE_MS = 75_000
-        const val TICK_MS = 1_000L
-        const val ART_WAIT_MS = 5_000L
-        const val TAG = "TvCompanion"
+        private const val SILENCE_MS = 75_000
+        private const val TICK_MS = 1_000L
+        private const val ART_WAIT_MS = 5_000L
+        private const val TAG = "TvCompanion"
+
+        /**
+         * Whether the bridge at [host] completes a handshake with the certificate [pin]ned, over a
+         * socket from [sockets]. Cancelling the caller closes the socket at once.
+         */
+        internal suspend fun answers(sockets: SocketFactory, host: String, pin: String): Boolean = try {
+            sockets.createSocket().use { plain ->
+                plain.closeOnCancel { handshake(plain, host, PinnedTrustManager(pin)).close() }
+                true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+
+        /** TLS to the bridge at [host] over [plain], trusting what [trust] does: its pinned certificate, nothing else. */
+        private fun handshake(plain: Socket, host: String, trust: PinnedTrustManager): SSLSocket {
+            plain.connect(InetSocketAddress(host, PORT), CONNECT_TIMEOUT_MS)
+            val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+            val tls = context.socketFactory.createSocket(plain, host, PORT, true) as SSLSocket
+            tls.soTimeout = HANDSHAKE_TIMEOUT_MS
+            tls.startHandshake()
+            return tls
+        }
     }
 }
 

@@ -9,6 +9,9 @@ object Reconnect {
     /** The TV counts as gone once the bridge has not answered for this long. */
     const val AWAY_AFTER_MS = 120_000L
 
+    /** The pause between attempts while the TV is asleep; a passive mDNS watch catches it waking sooner. */
+    const val ASLEEP_RETRY_MS = 60_000L
+
     fun delayMs(attempt: Int): Long = STEPS_MS[attempt.coerceIn(0, STEPS_MS.lastIndex)]
 
     /** Whether the bridge, last heard from at [lastHomeAt], is gone by [now] (same clock, in ms). */

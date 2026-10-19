@@ -1,6 +1,15 @@
 package com.gathin.tvcompanion.ui
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -48,11 +58,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gathin.tvcompanion.R
 import com.gathin.tvcompanion.bridge.BridgeClient
 import com.gathin.tvcompanion.remote.PoloPairing
 import com.gathin.tvcompanion.remote.RemotePairing
+import com.gathin.tvcompanion.service.TvLinkService
 import com.gathin.tvcompanion.tv.TvCandidate
 import com.gathin.tvcompanion.tv.TvFinder
 import com.gathin.tvcompanion.tv.TvLink
@@ -103,13 +118,11 @@ fun SetupScreen(link: TvLink, start: SetupStep, onDone: () -> Unit) {
                         link.store.host = tv
                         if (name != null) link.store.tvName = name
                         link.store.remotePaired = true
-                        link.start()
                         step = SetupStep.BRIDGE
                     },
                 )
                 SetupStep.BRIDGE -> BridgeStep(link) { step = SetupStep.BACKGROUND }
-                // Comes with the background step; until then the setup ends here.
-                SetupStep.BACKGROUND -> LaunchedEffect(Unit) { onDone() }
+                SetupStep.BACKGROUND -> BackgroundStep(onDone)
             }
         }
     }
@@ -253,11 +266,16 @@ private fun CodeStep(link: TvLink, host: String, name: String?, onFailed: () -> 
  */
 @Composable
 private fun ColumnScope.BridgeStep(link: TvLink, onHome: () -> Unit) {
-    // The process may have been restarted since the code step.
-    LaunchedEffect(Unit) { link.start() }
+    val ctx = LocalContext.current
     val state by link.bridge.link.collectAsStateWithLifecycle()
     LaunchedEffect(state) {
-        if (state == BridgeClient.Link.HOME) onHome()
+        when (state) {
+            // The link service runs the bridge. It is not running yet, or no longer: the process may
+            // have been restarted since the code step, or the service gave up on a silent TV.
+            BridgeClient.Link.OFF -> TvLinkService.start(ctx, "setup")
+            BridgeClient.Link.HOME -> onHome()
+            else -> Unit
+        }
     }
 
     Title(R.string.setup_bridge_title)
@@ -274,6 +292,56 @@ private fun ColumnScope.BridgeStep(link: TvLink, onHome: () -> Unit) {
         }
     }
     Spacer(Modifier.weight(1f))
+}
+
+/**
+ * "Background": notifications, then running without battery optimisation, which lets the link
+ * service start on its own when the phone comes home. [onDone] whatever the user allowed.
+ */
+@Composable
+private fun ColumnScope.BackgroundStep(onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    var notifying by remember { mutableStateOf(canNotify(ctx)) }
+    var exempt by remember { mutableStateOf(isExempt(ctx)) }
+    // Back from a system dialog: see what it allowed.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        notifying = canNotify(ctx)
+        exempt = isExempt(ctx)
+    }
+    val askExemption = { if (!isExempt(ctx)) requestExemption(ctx) }
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notifying = granted
+        askExemption()
+    }
+    val allow = { if (canNotify(ctx)) askExemption() else askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
+
+    Title(R.string.setup_background_title)
+    Text(stringResource(R.string.setup_background_text), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.weight(1f))
+    if (!notifying || !exempt) {
+        Button(onClick = allow, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.setup_background_allow))
+        }
+        OutlinedButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.setup_done))
+        }
+    } else {
+        Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.setup_done))
+        }
+    }
+}
+
+private fun canNotify(ctx: Context): Boolean =
+    ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+private fun isExempt(ctx: Context): Boolean =
+    ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+
+/** The system's own dialog for this one app; the app needs it to start its service from the background. */
+@SuppressLint("BatteryLife")
+private fun requestExemption(ctx: Context) {
+    ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:${ctx.packageName}".toUri()))
 }
 
 @Composable

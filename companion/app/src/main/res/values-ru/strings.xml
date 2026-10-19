@@ -13,4 +13,19 @@
     <string name="setup_bridge_wait">Жду ответа ТВ…</string>
     <string name="setup_cert_changed">Сертификат ТВ изменился</string>
     <string name="setup_repair">Сопрячь заново</string>
+    <string name="setup_background_title">Работа в фоне</string>
+    <string name="setup_background_text">Чтобы карточка появлялась сама, ТВ-пульту нужно работать без оптимизации батареи. На Samsung добавьте его ещё в список «Приложения, которые никогда не переходят в спящий режим» (Настройки → Батарея → Ограничения фонового использования).</string>
+    <string name="setup_background_allow">Разрешить</string>
+    <string name="setup_done">Готово</string>
+
+    <string name="channel_link">Связь с ТВ</string>
+    <string name="channel_playing">Что играет на ТВ</string>
+    <string name="notif_link">ТВ на связи</string>
+    <string name="notif_searching">Ищу ТВ…</string>
+    <string name="notif_asleep">ТВ спит</string>
+
+    <string name="cd_back10">Назад на 10 с</string>
+    <string name="cd_forward10">Вперёд на 10 с</string>
+    <string name="cd_prev">Предыдущее</string>
+    <string name="cd_next">Следующее</string>
 </resources>

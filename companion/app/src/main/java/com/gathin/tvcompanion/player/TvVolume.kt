@@ -22,6 +22,9 @@ class TvVolume {
     var muted: Boolean = false
         private set
 
+    /** [level], [max] and [muted] read together. */
+    data class Snapshot(val level: Int, val max: Int, val muted: Boolean)
+
     /** Until the TV reports real numbers, the scale is the nominal one. */
     private var nominal = true
 
@@ -32,6 +35,10 @@ class TvVolume {
         this.level = if (nominal) NOMINAL_LEVEL else level
         this.muted = muted
     }
+
+    /** The level, scale and mute as one report left them; reading them one by one could mix two reports. */
+    @Synchronized
+    fun snapshot(): Snapshot = Snapshot(level, max, muted)
 
     /**
      * The volume key and how many presses move the level toward [target] (kept within the scale), at

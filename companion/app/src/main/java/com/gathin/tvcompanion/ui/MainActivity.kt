@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.gathin.tvcompanion.CompanionApp
 import com.gathin.tvcompanion.R
+import com.gathin.tvcompanion.service.TvLinkService
+import com.gathin.tvcompanion.tv.WifiWatch
 
 /** The app's only activity: the setup until both pairings are done, then the app itself. */
 class MainActivity : ComponentActivity() {
@@ -28,6 +30,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         val link = CompanionApp.link
+        // The system may have dropped the request since the phone started.
+        WifiWatch.registerWakeups(this)
         setContent {
             CompanionTheme {
                 var setUp by remember { mutableStateOf(link.store.isSetUp) }
@@ -48,8 +52,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Until a service holds the link, the app brings it up whenever it comes to the front.
-        val link = CompanionApp.link
-        if (link.store.isSetUp) link.start()
+        // The link service holds the link; coming to the front brings it up, wherever the phone is.
+        if (CompanionApp.link.store.isSetUp) TvLinkService.start(this, "app")
     }
 }

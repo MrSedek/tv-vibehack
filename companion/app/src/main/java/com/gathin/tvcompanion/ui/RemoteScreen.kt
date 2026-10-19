@@ -197,11 +197,11 @@ private fun KeyboardField(link: TvLink, onClose: () -> Unit) {
 private fun sync(link: TvLink, sent: String, text: String): String =
     if (text == sent || link.remote.type(TextSync.edits(sent, text, TextSync.TV_MODE))) text else sent
 
-/** Why the keys don't work, with what to do about it, if anything. */
+/** Why something doesn't work (the keys, the link to the TV), with what to do about it, if anything. */
 @Composable
-private fun Notice(@StringRes text: Int, action: (@Composable () -> Unit)? = null) {
+internal fun Notice(@StringRes text: Int, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),

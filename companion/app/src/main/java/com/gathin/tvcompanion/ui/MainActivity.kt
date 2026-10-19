@@ -10,10 +10,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -33,9 +36,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.gathin.tvcompanion.CompanionApp
 import com.gathin.tvcompanion.R
+import com.gathin.tvcompanion.bridge.BridgeClient
 import com.gathin.tvcompanion.service.TvLinkService
 import com.gathin.tvcompanion.tv.TvLink
 import com.gathin.tvcompanion.tv.WifiWatch
@@ -45,7 +51,8 @@ import kotlinx.coroutines.launch
 
 /**
  * The app's only activity: the setup until both pairings are done, then the tabs. A TV that no
- * longer knows this phone sends it back to the code step, and from there straight to the tabs.
+ * longer knows this phone sends it back to the code step, and from there straight to the tabs; a
+ * bridge that shows another certificate is paired again from the tabs, as the setup pairs it.
  */
 class MainActivity : ComponentActivity() {
 
@@ -103,6 +110,7 @@ private enum class Tab(@StringRes val label: Int, @DrawableRes val icon: Int) {
 @Composable
 private fun Tabs(link: TvLink, onPair: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Tab.REMOTE) }
+    val bridge by link.bridge.link.collectAsStateWithLifecycle()
     val snackbars = remember { SnackbarHostState() }
     val remoteOffline = rememberRemoteOffline(snackbars)
     Scaffold(
@@ -123,11 +131,20 @@ private fun Tabs(link: TvLink, onPair: () -> Unit) {
         },
     ) { inner ->
         // The keyboard covers the bottom bar; only what it covers beyond that pushes the tab up.
-        Box(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
-            when (tab) {
-                Tab.REMOTE -> RemoteScreen(link, onPair)
-                Tab.APPS -> AppsScreen(link, remoteOffline)
-                Tab.CONTINUE -> ShelfScreen(link, remoteOffline)
+        Column(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
+            // The bridge no longer tries a TV whose certificate changed. Pairing again forgets the old
+            // one and pairs through the TV's Remote service by itself, as in the setup's bridge step.
+            if (bridge == BridgeClient.Link.CERT_CHANGED) {
+                Notice(R.string.setup_cert_changed, Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp)) {
+                    Button(onClick = link.bridge::repair) { Text(stringResource(R.string.setup_repair)) }
+                }
+            }
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                when (tab) {
+                    Tab.REMOTE -> RemoteScreen(link, onPair)
+                    Tab.APPS -> AppsScreen(link, remoteOffline)
+                    Tab.CONTINUE -> ShelfScreen(link, remoteOffline)
+                }
             }
         }
     }

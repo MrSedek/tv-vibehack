@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import androidx.annotation.OptIn
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
@@ -17,6 +18,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaStyleNotificationHelper
 import com.gathin.tvcompanion.R
 import com.gathin.tvcompanion.player.Mirror
+import com.gathin.tvcompanion.tv.Presence
 import com.gathin.tvcompanion.ui.MainActivity
 
 /**
@@ -50,7 +52,7 @@ class Notifications(private val ctx: Context) {
     val allowed: Boolean
         get() = ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    /** What the link is doing ([title]: connected, looking, the TV asleep), under the TV's name. */
+    /** What the link is doing ([title], one of [quietTitle]'s), under the TV's name. */
     fun quiet(title: String, tvName: String?): Notification = NotificationCompat.Builder(ctx, LINK)
         .setSmallIcon(R.drawable.ic_notification)
         .setContentTitle(title)
@@ -80,5 +82,14 @@ class Notifications(private val ctx: Context) {
         const val ID = 1
         const val LINK = "link"
         const val PLAYING = "playing"
+
+        /** The quiet notification's title while the TV is [p] to the phone: connected, looking, asleep, refused. */
+        @StringRes
+        fun quietTitle(p: Presence): Int = when (p) {
+            Presence.HOME -> R.string.notif_link
+            Presence.ASLEEP -> R.string.notif_asleep
+            Presence.CERT_CHANGED -> R.string.setup_cert_changed
+            Presence.SEARCHING, Presence.AWAY -> R.string.notif_searching
+        }
     }
 }

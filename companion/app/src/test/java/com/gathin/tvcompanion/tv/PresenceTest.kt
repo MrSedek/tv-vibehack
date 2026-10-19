@@ -29,4 +29,14 @@ class PresenceTest {
         assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, network = homeWifi, homeNetwork = null))
     @Test fun noWifiAndNoHomeNetworkIsAwayNotAsleep() =
         assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, network = null, homeNetwork = null))
+
+    // The bridge showed a certificate other than the pinned one, and the phone stopped trying it.
+    @Test fun certificateChangedShowsAtOnce() =
+        assertEquals(Presence.CERT_CHANGED, presence(home = false, lastHomeAt = heard, now = quiet, network = homeWifi, homeNetwork = homeWifi, certChanged = true))
+    @Test fun certificateChangedOnTheHomeWifiIsNotAsleep() =
+        assertEquals(Presence.CERT_CHANGED, presence(home = false, lastHomeAt = heard, now = gone, network = homeWifi, homeNetwork = homeWifi, certChanged = true))
+    @Test fun certificateChangedOnAnotherWifiIsStillAway() =
+        assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, network = otherWifi, homeNetwork = homeWifi, certChanged = true))
+    @Test fun certificateChangedWithoutWifiIsStillAway() =
+        assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, network = null, homeNetwork = homeWifi, certChanged = true))
 }

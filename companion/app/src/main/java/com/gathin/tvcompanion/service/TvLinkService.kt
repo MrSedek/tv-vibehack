@@ -52,7 +52,8 @@ import kotlinx.coroutines.withContext
  * plays and the media session's card while something does. It runs only on Wi-Fi: started without
  * it, it stops at once. It stops when Wi-Fi goes, and when the bridge has been silent for two
  * minutes on another Wi-Fi than the one it was last reached over; on that same Wi-Fi the TV is only
- * asleep, and the service waits for it.
+ * asleep, and the service waits for it. A bridge that showed another certificate is waited for the
+ * same way, with the notification saying so, until the app pairs it again.
  */
 @OptIn(UnstableApi::class)
 class TvLinkService : Service() {
@@ -154,13 +155,17 @@ class TvLinkService : Service() {
         }
     }
 
-    private fun presenceNow(): Presence = presence(
-        home = link.bridge.link.value == BridgeClient.Link.HOME,
-        lastHomeAt = link.bridge.lastHomeAt,
-        now = SystemClock.elapsedRealtime(),
-        network = link.wifi.network.value?.networkHandle,
-        homeNetwork = link.homeNetwork,
-    )
+    private fun presenceNow(): Presence {
+        val bridge = link.bridge.link.value
+        return presence(
+            home = bridge == BridgeClient.Link.HOME,
+            lastHomeAt = link.bridge.lastHomeAt,
+            now = SystemClock.elapsedRealtime(),
+            network = link.wifi.network.value?.networkHandle,
+            homeNetwork = link.homeNetwork,
+            certChanged = bridge == BridgeClient.Link.CERT_CHANGED,
+        )
+    }
 
     /** Checked on every change of the bridge or Wi-Fi and every [CHECK_EVERY_MS]; only a change does anything. */
     private fun arrived(p: Presence) {
@@ -235,11 +240,7 @@ class TvLinkService : Service() {
         }
     }
 
-    private fun quietText(): Int = when (shown) {
-        Presence.HOME -> R.string.notif_link
-        Presence.ASLEEP -> R.string.notif_asleep
-        Presence.SEARCHING, Presence.AWAY -> R.string.notif_searching
-    }
+    private fun quietText(): Int = Notifications.quietTitle(shown)
 
     private fun stop(why: String) {
         if (stopping) return

@@ -301,9 +301,10 @@ private val IO = Dispatchers.IO.asExecutor()
 
 /**
  * Runs [block], blocking IO on this socket, on an IO thread. Socket IO ignores interrupts, so
- * cancelling the caller closes the socket instead, which makes [block] throw at once.
+ * cancelling the caller closes the socket instead, which makes [block] throw at once. The bridge's
+ * client uses it too.
  */
-private suspend fun <T> Socket.closeOnCancel(block: () -> T): T = suspendCancellableCoroutine { cont ->
+internal suspend fun <T> Socket.closeOnCancel(block: () -> T): T = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation { runCatching { close() } }
     IO.execute { cont.resumeWith(runCatching(block)) }
 }

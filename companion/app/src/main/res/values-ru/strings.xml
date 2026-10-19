@@ -11,4 +11,6 @@
     <string name="setup_code_failed">ТВ отменил сопряжение</string>
     <string name="setup_bridge_title">Подтверждение на ТВ</string>
     <string name="setup_bridge_wait">Жду ответа ТВ…</string>
+    <string name="setup_cert_changed">Сертификат ТВ изменился</string>
+    <string name="setup_repair">Сопрячь заново</string>
 </resources>

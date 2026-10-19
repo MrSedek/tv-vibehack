@@ -48,7 +48,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gathin.tvcompanion.R
+import com.gathin.tvcompanion.bridge.BridgeClient
 import com.gathin.tvcompanion.remote.PoloPairing
 import com.gathin.tvcompanion.remote.RemotePairing
 import com.gathin.tvcompanion.tv.TvCandidate
@@ -105,7 +107,7 @@ fun SetupScreen(link: TvLink, start: SetupStep, onDone: () -> Unit) {
                         step = SetupStep.BRIDGE
                     },
                 )
-                SetupStep.BRIDGE -> BridgeStep()
+                SetupStep.BRIDGE -> BridgeStep(link) { step = SetupStep.BACKGROUND }
                 // Comes with the background step; until then the setup ends here.
                 SetupStep.BACKGROUND -> LaunchedEffect(Unit) { onDone() }
             }
@@ -245,14 +247,31 @@ private fun CodeStep(link: TvLink, host: String, name: String?, onFailed: () -> 
     if (!ready) LinearProgressIndicator(Modifier.fillMaxWidth())
 }
 
-/** "Confirming on the TV": the bridge pairs through the Remote service on its own. */
+/**
+ * "Confirming on the TV": the bridge pairs through the Remote service on its own; [onHome] once it
+ * lets the phone in. A changed certificate is offered a new pairing.
+ */
 @Composable
-private fun ColumnScope.BridgeStep() {
+private fun ColumnScope.BridgeStep(link: TvLink, onHome: () -> Unit) {
+    // The process may have been restarted since the code step.
+    LaunchedEffect(Unit) { link.start() }
+    val state by link.bridge.link.collectAsStateWithLifecycle()
+    LaunchedEffect(state) {
+        if (state == BridgeClient.Link.HOME) onHome()
+    }
+
     Title(R.string.setup_bridge_title)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        Spacer(Modifier.size(12.dp))
-        Text(stringResource(R.string.setup_bridge_wait), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (state == BridgeClient.Link.CERT_CHANGED) {
+        Text(stringResource(R.string.setup_cert_changed), color = MaterialTheme.colorScheme.error)
+        Button(onClick = link.bridge::repair, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.setup_repair))
+        }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.size(12.dp))
+            Text(stringResource(R.string.setup_bridge_wait), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
     Spacer(Modifier.weight(1f))
 }

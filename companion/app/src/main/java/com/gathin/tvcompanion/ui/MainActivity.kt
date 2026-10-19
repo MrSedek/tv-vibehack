@@ -45,4 +45,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onStart() {
+        super.onStart()
+        // Until a service holds the link, the app brings it up whenever it comes to the front.
+        val link = CompanionApp.link
+        if (link.store.isSetUp) link.start()
+    }
 }

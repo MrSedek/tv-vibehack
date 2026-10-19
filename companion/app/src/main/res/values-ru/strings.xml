@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ТВ-пульт</string>
+
+    <string name="setup_find_title">Выберите ТВ</string>
+    <string name="setup_find_empty">В этой сети ТВ не найден</string>
+    <string name="setup_find_again">Искать снова</string>
+    <string name="setup_code_title">Код с экрана ТВ</string>
+    <string name="setup_code_pair">Сопрячь</string>
+    <string name="setup_code_wrong">Код не подошёл</string>
+    <string name="setup_code_failed">ТВ отменил сопряжение</string>
+    <string name="setup_bridge_title">Подтверждение на ТВ</string>
+    <string name="setup_bridge_wait">Жду ответа ТВ…</string>
 </resources>

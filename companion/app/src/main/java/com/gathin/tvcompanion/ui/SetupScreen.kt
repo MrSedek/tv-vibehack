@@ -1,0 +1,274 @@
+package com.gathin.tvcompanion.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.gathin.tvcompanion.R
+import com.gathin.tvcompanion.remote.PoloPairing
+import com.gathin.tvcompanion.remote.RemotePairing
+import com.gathin.tvcompanion.tv.TvCandidate
+import com.gathin.tvcompanion.tv.TvFinder
+import com.gathin.tvcompanion.tv.TvLink
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+
+/** The setup's steps, in order. */
+enum class SetupStep { FIND, CODE, BRIDGE, BACKGROUND }
+
+/**
+ * Setting up from [start]: [SetupStep.FIND] for a new phone, [SetupStep.CODE] to pair again with the
+ * TV already in the store. [onDone] when every step is through.
+ */
+@Composable
+fun SetupScreen(link: TvLink, start: SetupStep, onDone: () -> Unit) {
+    var step by rememberSaveable { mutableStateOf(start) }
+    // The TV being paired: picked from the list, or the stored one when the setup starts at CODE.
+    var host by rememberSaveable { mutableStateOf(link.store.host) }
+    var name by rememberSaveable { mutableStateOf(link.store.tvName) }
+    // The TV called the last pairing off; the list says so until another TV is picked.
+    var failed by rememberSaveable { mutableStateOf(false) }
+
+    BackHandler(enabled = step == SetupStep.CODE && start == SetupStep.FIND) { step = SetupStep.FIND }
+
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(
+            Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            val tv = host
+            when (if (step == SetupStep.CODE && tv == null) SetupStep.FIND else step) {
+                SetupStep.FIND -> FindStep(link.finder, failed) { picked ->
+                    host = picked.host
+                    name = picked.name
+                    failed = false
+                    step = SetupStep.CODE
+                }
+                SetupStep.CODE -> CodeStep(
+                    link = link,
+                    host = tv!!,
+                    name = name,
+                    onFailed = {
+                        failed = true
+                        step = SetupStep.FIND
+                    },
+                    onPaired = {
+                        link.store.host = tv
+                        if (name != null) link.store.tvName = name
+                        link.store.remotePaired = true
+                        link.start()
+                        step = SetupStep.BRIDGE
+                    },
+                )
+                SetupStep.BRIDGE -> BridgeStep()
+                // Comes with the background step; until then the setup ends here.
+                SetupStep.BACKGROUND -> LaunchedEffect(Unit) { onDone() }
+            }
+        }
+    }
+}
+
+/** "Choose your TV": what a search finds, and searching again. */
+@Composable
+private fun ColumnScope.FindStep(finder: TvFinder, failed: Boolean, onPick: (TvCandidate) -> Unit) {
+    var round by rememberSaveable { mutableIntStateOf(0) }
+    // Null while a search runs.
+    var found by remember { mutableStateOf<List<TvCandidate>?>(null) }
+    LaunchedEffect(round) {
+        found = null
+        found = try {
+            finder.find()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    Title(R.string.setup_find_title)
+    if (failed) Text(stringResource(R.string.setup_code_failed), color = MaterialTheme.colorScheme.error)
+    val list = found
+    when {
+        list == null -> Searching(Modifier.weight(1f))
+        list.isEmpty() -> Text(
+            stringResource(R.string.setup_find_empty),
+            Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        else -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(list, key = TvCandidate::host) { tv -> TvRow(tv) { onPick(tv) } }
+        }
+    }
+    OutlinedButton(onClick = { round++ }, enabled = list != null, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.setup_find_again))
+    }
+}
+
+@Composable
+private fun TvRow(tv: TvCandidate, onClick: () -> Unit) = Surface(
+    onClick = onClick,
+    modifier = Modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(16.dp),
+    color = MaterialTheme.colorScheme.surfaceVariant,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+) {
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+        Text(tv.name, style = MaterialTheme.typography.titleMedium)
+        Text(tv.host, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * "Code from the TV screen": asks the TV at [host] to pair, which puts a code on its screen, and
+ * answers with the code typed here. Leaving the step drops the pairing.
+ */
+@Composable
+private fun CodeStep(link: TvLink, host: String, name: String?, onFailed: () -> Unit, onPaired: () -> Unit) {
+    var pairing by remember { mutableStateOf<RemotePairing?>(null) }
+    var code by remember { mutableStateOf("") }
+    var wrong by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val focus = remember { FocusRequester() }
+
+    LaunchedEffect(host) {
+        val started = try {
+            link.remote.startPairing(host, "ТВ-пульт (${link.store.phoneName})")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onFailed()
+            return@LaunchedEffect
+        }
+        pairing = started
+        try {
+            awaitCancellation()
+        } finally {
+            started.close()
+        }
+    }
+    LaunchedEffect(pairing) {
+        if (pairing != null) focus.requestFocus()
+    }
+
+    val ready = pairing != null && !busy
+    val pair: () -> Unit = pair@{
+        val p = pairing
+        if (p == null || busy || code.length != CODE_LENGTH) return@pair
+        busy = true
+        scope.launch {
+            try {
+                p.finish(code)
+                onPaired()
+            } catch (e: PoloPairing.WrongCode) {
+                wrong = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onFailed()
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Title(R.string.setup_code_title)
+    if (name != null) Text(name, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    OutlinedTextField(
+        value = code,
+        onValueChange = { typed ->
+            code = typed.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(CODE_LENGTH)
+            wrong = false
+        },
+        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        enabled = ready,
+        textStyle = MaterialTheme.typography.headlineMedium.copy(textAlign = TextAlign.Center, letterSpacing = 8.sp),
+        isError = wrong,
+        supportingText = if (wrong) ({ Text(stringResource(R.string.setup_code_wrong)) }) else null,
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Characters,
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Ascii,
+            imeAction = ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(onDone = { pair() }),
+        singleLine = true,
+    )
+    Button(onClick = pair, enabled = ready && code.length == CODE_LENGTH, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.setup_code_pair))
+    }
+    if (!ready) LinearProgressIndicator(Modifier.fillMaxWidth())
+}
+
+/** "Confirming on the TV": the bridge pairs through the Remote service on its own. */
+@Composable
+private fun ColumnScope.BridgeStep() {
+    Title(R.string.setup_bridge_title)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        Spacer(Modifier.size(12.dp))
+        Text(stringResource(R.string.setup_bridge_wait), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Spacer(Modifier.weight(1f))
+}
+
+@Composable
+private fun Title(@StringRes text: Int) = Text(
+    stringResource(text),
+    Modifier.padding(bottom = 8.dp),
+    style = MaterialTheme.typography.headlineMedium,
+    fontWeight = FontWeight.SemiBold,
+)
+
+@Composable
+private fun Searching(modifier: Modifier) = Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    Spacer(Modifier.height(32.dp))
+    CircularProgressIndicator()
+}
+
+private const val CODE_LENGTH = 6

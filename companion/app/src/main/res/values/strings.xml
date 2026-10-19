@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TV Remote</string>
+
+    <string name="setup_find_title">Choose your TV</string>
+    <string name="setup_find_empty">No TV found on this network</string>
+    <string name="setup_find_again">Search again</string>
+    <string name="setup_code_title">Code from the TV screen</string>
+    <string name="setup_code_pair">Pair</string>
+    <string name="setup_code_wrong">Wrong code</string>
+    <string name="setup_code_failed">The TV cancelled pairing</string>
+    <string name="setup_bridge_title">Confirming on the TV</string>
+    <string name="setup_bridge_wait">Waiting for the TV…</string>
 </resources>

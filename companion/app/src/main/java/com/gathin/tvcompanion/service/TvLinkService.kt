@@ -144,7 +144,6 @@ class TvLinkService : Service() {
 
     private fun watch() {
         scope.launch { link.mirror.collect(::show) }
-        scope.launch { link.remote.volumeReports.collect { player.volumeChanged() } }
         scope.launch { link.power.collect { post() } }
         scope.launch {
             val ticks = flow {

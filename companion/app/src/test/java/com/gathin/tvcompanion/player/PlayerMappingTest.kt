@@ -24,11 +24,13 @@ class PlayerMappingTest {
     @Test fun bufferingWantsToPlay() {
         assertEquals(Player.STATE_BUFFERING, PlayerMapping.playbackState(m(Playback.BUFFERING))); assertTrue(PlayerMapping.playWhenReady(m(Playback.BUFFERING)))
     }
-    @Test fun idleKeepsOnlyTheVolume() {
-        val c = PlayerMapping.commands(Mirror.IDLE)
+    @Test fun idleHasNoCommands() {
         assertEquals(Player.STATE_IDLE, PlayerMapping.playbackState(Mirror.IDLE))
-        assertFalse(Player.COMMAND_PLAY_PAUSE in c); assertTrue(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS in c)
+        assertEquals(emptySet<Int>(), PlayerMapping.commands(Mirror.IDLE))
     }
+    // The phone's volume rocker stays the phone's: the session offers no device volume to take it.
+    @Test fun noDeviceVolumeWhilePlaying() =
+        assertFalse(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS in PlayerMapping.commands(m(Playback.PLAYING)))
     @Test fun noSeekButtonsWithoutSeek() {
         val x = m(Playback.PLAYING, setOf("pause"))
         assertFalse(Player.COMMAND_SEEK_BACK in PlayerMapping.commands(x)); assertEquals(emptyList<SlotButton>(), PlayerMapping.buttons(x))

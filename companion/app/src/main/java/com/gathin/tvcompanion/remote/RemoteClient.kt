@@ -3,7 +3,6 @@ package com.gathin.tvcompanion.remote
 import android.os.SystemClock
 import android.util.Log
 import com.gathin.tvcompanion.bridge.Reconnect
-import com.gathin.tvcompanion.player.TvVolume
 import com.gathin.tvcompanion.remote.proto.RemoteDirection
 import com.gathin.tvcompanion.remote.proto.RemoteKeyCode
 import com.gathin.tvcompanion.remote.proto.RemoteMessage
@@ -29,7 +28,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -60,13 +58,6 @@ class RemoteClient(private val scope: CoroutineScope, private val sockets: suspe
     private val _currentApp = MutableStateFlow<String?>(null)
     /** The package in front on the TV, once it has said. */
     val currentApp: StateFlow<String?> = _currentApp.asStateFlow()
-
-    /** The TV's volume as it last reported it; [volumeReports] says when that changes. */
-    val volume = TvVolume()
-
-    private val _volumeReports = MutableStateFlow(0)
-    /** Goes up by one each time the TV reports its volume, which [volume] then holds. */
-    val volumeReports: StateFlow<Int> = _volumeReports.asStateFlow()
 
     /**
      * Guards [loop], [host], [live] and every change of [state]. The TV's messages reach this class
@@ -283,10 +274,9 @@ class RemoteClient(private val scope: CoroutineScope, private val sockets: suspe
             _currentApp.value = pkg
         }
 
-        override fun volume(level: Int, max: Int, muted: Boolean) {
-            this@RemoteClient.volume.reported(level, max, muted)
-            _volumeReports.update { it + 1 }
-        }
+        // The card offers no TV volume (its session is local, so the rocker stays the phone's), and
+        // the stick reports none anyway: it leaves volume to HDMI-CEC.
+        override fun volume(level: Int, max: Int, muted: Boolean) = Unit
 
         /** Hands the TV's messages to the session until the stream ends; unreadable ones are skipped. */
         fun read(input: InputStream) {

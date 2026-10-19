@@ -17,13 +17,6 @@ object PlayerMapping {
     /** How far the ±10 s buttons skip. */
     const val SKIP_MS = 10_000L
 
-    /** The TV's volume works whether or not anything plays. */
-    private val VOLUME = setOf(
-        Player.COMMAND_GET_DEVICE_VOLUME,
-        Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,
-        Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS,
-    )
-
     private val PLAYING = setOf(
         Player.COMMAND_PLAY_PAUSE,
         Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
@@ -49,8 +42,11 @@ object PlayerMapping {
     /** Buffering wants to play, so Media3 shows a pause button rather than a play button. */
     fun playWhenReady(m: Mirror): Boolean = m.playback == Playback.PLAYING || m.playback == Playback.BUFFERING
 
+    /**
+     * No device volume: a session with one is a remote one, and One UI hands it the phone's volume
+     * rocker. The TV's volume is on the remote tab.
+     */
     fun commands(m: Mirror): Set<Int> = buildSet {
-        addAll(VOLUME)
         if (m.playback != Playback.IDLE) {
             addAll(PLAYING)
             if ("seek" in m.can) addAll(SEEK)

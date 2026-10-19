@@ -5,7 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
-import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
@@ -21,9 +20,10 @@ import com.google.common.util.concurrent.SettableFuture
 
 /**
  * A Media3 player that mirrors what the TV plays, for the media session behind the card. It plays
- * nothing itself: play, pause and seeks go to the bridge as [Ctl], and the TV's volume is stepped
- * with the Remote service's volume keys. Every call, [show] and [volumeChanged] included, is made on
- * the main thread.
+ * nothing itself: play, pause and seeks go to the bridge as [Ctl], or as media keys through the Remote
+ * service for a player without a media session. It offers no volume, so the session is a local one
+ * and the phone's volume rocker stays the phone's. Every call, [show] included, is made on the main
+ * thread.
  */
 @OptIn(UnstableApi::class)
 class TvPlayer(private val link: TvLink) : SimpleBasePlayer(Looper.getMainLooper()) {
@@ -54,14 +54,10 @@ class TvPlayer(private val link: TvLink) : SimpleBasePlayer(Looper.getMainLooper
         invalidateState()
     }
 
-    /** The Remote service reported the TV's volume. */
-    fun volumeChanged() = invalidateState()
-
     // PlayerMapping.commands holds Player.COMMAND_* values only; lint can't see that through a Set<Int>.
     @SuppressLint("WrongConstant")
     override fun getState(): State {
         val m = mirror
-        val volume = link.remote.volume.snapshot()
         val commands = Player.Commands.Builder().addAll(*PlayerMapping.commands(m).toIntArray()).build()
         return State.Builder()
             .setAvailableCommands(commands)
@@ -73,9 +69,6 @@ class TvPlayer(private val link: TvLink) : SimpleBasePlayer(Looper.getMainLooper
             // So that a skip shows where the TV will be while its answer is on the way.
             .setSeekBackIncrementMs(PlayerMapping.SKIP_MS)
             .setSeekForwardIncrementMs(PlayerMapping.SKIP_MS)
-            .setDeviceInfo(DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).setMinVolume(0).setMaxVolume(volume.max).build())
-            .setDeviceVolume(volume.level)
-            .setIsDeviceMuted(volume.muted)
             .build()
     }
 
@@ -97,26 +90,6 @@ class TvPlayer(private val link: TvLink) : SimpleBasePlayer(Looper.getMainLooper
         val ctl = PlayerMapping.ctl(seekCommand, positionMs) ?: return Futures.immediateVoidFuture()
         link.bridge.control(ctl)
         return untilAnswered()
-    }
-
-    override fun handleIncreaseDeviceVolume(flags: Int): ListenableFuture<*> {
-        press(RemoteKeyCode.KEYCODE_VOLUME_UP)
-        return Futures.immediateVoidFuture()
-    }
-
-    override fun handleDecreaseDeviceVolume(flags: Int): ListenableFuture<*> {
-        press(RemoteKeyCode.KEYCODE_VOLUME_DOWN)
-        return Futures.immediateVoidFuture()
-    }
-
-    override fun handleSetDeviceMuted(muted: Boolean, flags: Int): ListenableFuture<*> {
-        if (muted != link.remote.volume.muted) press(RemoteKeyCode.KEYCODE_VOLUME_MUTE)
-        return Futures.immediateVoidFuture()
-    }
-
-    override fun handleSetDeviceVolume(deviceVolume: Int, flags: Int): ListenableFuture<*> {
-        link.remote.volume.keysToReach(deviceVolume)?.let { (key, presses) -> repeat(presses) { press(key) } }
-        return Futures.immediateVoidFuture()
     }
 
     override fun handleRelease(): ListenableFuture<*> {

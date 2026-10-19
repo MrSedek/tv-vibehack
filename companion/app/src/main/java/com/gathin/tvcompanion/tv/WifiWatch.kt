@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -17,7 +18,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * The Wi-Fi network the TV is reached over, watched from [start] for as long as the process lives.
+ * The Wi-Fi network the TV is reached over, watched from [start] for as long as the process lives,
+ * and what it looks like ([identity]), by which the home Wi-Fi is known again after a reconnect.
  * Sockets from [sockets] are bound to it, so they stay on Wi-Fi when the phone routes everything
  * else over mobile data (a Wi-Fi without internet, say), and there are none without Wi-Fi: the TV
  * is out of reach then, and nothing goes out over mobile data instead.
@@ -26,13 +28,20 @@ class WifiWatch(ctx: Context) {
 
     private val connectivity = ctx.getSystemService(ConnectivityManager::class.java)
 
-    private val networks = WifiNetworks<Network>()
+    private val networks = WifiNetworks<Network, WifiIdentity>()
 
     /**
      * The Wi-Fi network that came up last and is still there; null without Wi-Fi, before [start],
      * and for a moment after it, until the system has answered ([settled] allows for that).
      */
     val network: StateFlow<Network?> = networks.current
+
+    /**
+     * What [network] looks like ([WifiIdentity]), kept up to date as its link properties change:
+     * the router's IPv6 address, say, can come a moment after the network. Null without Wi-Fi,
+     * until the system has said, and for a network without IPv4.
+     */
+    val identity: StateFlow<WifiIdentity?> = networks.identity
 
     private var started = false
 
@@ -44,8 +53,13 @@ class WifiWatch(ctx: Context) {
         connectivity.registerNetworkCallback(wifiRequest(), object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) = networks.up(network)
             override fun onLost(network: Network) = networks.down(network)
+            // The system follows onAvailable with this at once, and calls it again on every change.
+            override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = networks.identified(network, identify(lp))
         })
     }
+
+    /** What [network] looks like now, as the system says; null when it is gone or has no IPv4. */
+    fun identityOf(network: Network): WifiIdentity? = identify(connectivity.getLinkProperties(network))
 
     /** Makes sockets on the Wi-Fi network, waiting for one; never on the default network. */
     suspend fun sockets(): SocketFactory = networks.await().socketFactory
@@ -71,32 +85,68 @@ class WifiWatch(ctx: Context) {
         }
 
         private fun wifiRequest() = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+
+        /** [lp] as a [WifiIdentity]; null without it, or without IPv4, which is what reaches the TV. */
+        private fun identify(lp: LinkProperties?): WifiIdentity? {
+            if (lp == null) return null
+            val identity = WifiIdentity.of(
+                addresses = lp.linkAddresses.map { it.address to it.prefixLength },
+                // A route straight onto the link has the unspecified address for its gateway.
+                defaultGateways = lp.routes.filter { it.isDefaultRoute }.mapNotNull { r -> r.gateway?.takeUnless { it.isAnyLocalAddress } },
+                dhcpServer = lp.dhcpServerAddress,
+                dnsServers = lp.dnsServers,
+                domains = lp.domains,
+            )
+            return identity.takeIf { it.subnets.isNotEmpty() }
+        }
     }
 }
 
 /**
- * The Wi-Fi networks a watch has seen come up and not yet go, and the one in use: the last of them
- * to come up. Kept apart from [ConnectivityManager] so it can be tested; [N] is the network.
+ * The Wi-Fi networks a watch has seen come up and not yet go, the one in use (the last of them to
+ * come up), and what that one looks like. Kept apart from [ConnectivityManager] so it can be
+ * tested; [N] is the network and [I] what it looks like.
  */
-internal class WifiNetworks<N : Any>(private val settleMs: Long = SETTLE_MS) {
+internal class WifiNetworks<N : Any, I : Any>(private val settleMs: Long = SETTLE_MS) {
 
     /** In the order they came up; guarded by this. */
     private val available = LinkedHashSet<N>()
+    /** What each of [available] looks like, once its link properties have said; guarded by this. */
+    private val identities = HashMap<N, I>()
 
     private val _current = MutableStateFlow<N?>(null)
     /** The network in use; null while there is none. */
     val current: StateFlow<N?> = _current.asStateFlow()
 
+    private val _identity = MutableStateFlow<I?>(null)
+    /** What [current] looks like; null while there is none, and until its link properties say. */
+    val identity: StateFlow<I?> = _identity.asStateFlow()
+
     @Synchronized
     fun up(network: N) {
         available += network
-        _current.value = available.last()
+        publish()
     }
 
     @Synchronized
     fun down(network: N) {
         available -= network
-        _current.value = available.lastOrNull()
+        identities -= network
+        publish()
+    }
+
+    /** [network]'s link properties came or changed, and it looks like [identity] (null: nothing to go by). */
+    @Synchronized
+    fun identified(network: N, identity: I?) {
+        if (network !in available) return
+        if (identity == null) identities -= network else identities[network] = identity
+        publish()
+    }
+
+    private fun publish() {
+        val inUse = available.lastOrNull()
+        _current.value = inUse
+        _identity.value = inUse?.let(identities::get)
     }
 
     /** The network in use, once there is one: waits as long as it takes, and gives nothing else. */

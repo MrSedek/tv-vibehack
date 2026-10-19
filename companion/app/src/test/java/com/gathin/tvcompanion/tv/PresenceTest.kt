@@ -8,35 +8,38 @@ class PresenceTest {
     private val heard = 1_000L
     private val quiet = 60_000L
     private val gone = 121_000L
-    private val homeWifi = 42L
-    private val otherWifi = 43L
 
     @Test fun connectedIsHomeWhateverTheClockSays() =
-        assertEquals(Presence.HOME, presence(home = true, lastHomeAt = heard, now = gone, network = otherWifi, homeNetwork = homeWifi))
-    @Test fun connectedWithoutWifiIsHomeToo() =
-        assertEquals(Presence.HOME, presence(home = true, lastHomeAt = heard, now = quiet, network = null, homeNetwork = null))
+        assertEquals(Presence.HOME, presence(home = true, lastHomeAt = heard, now = gone, onHomeWifi = false))
     @Test fun underTwoMinutesOfSilenceIsSearching() =
-        assertEquals(Presence.SEARCHING, presence(home = false, lastHomeAt = heard, now = gone - 1, network = homeWifi, homeNetwork = homeWifi))
+        assertEquals(Presence.SEARCHING, presence(home = false, lastHomeAt = heard, now = gone - 1, onHomeWifi = true))
     @Test fun searchingDoesNotLookAtTheNetwork() =
-        assertEquals(Presence.SEARCHING, presence(home = false, lastHomeAt = heard, now = quiet, network = null, homeNetwork = homeWifi))
-    @Test fun silentOnTheWifiWhereTheTvWasIsAsleep() =
-        assertEquals(Presence.ASLEEP, presence(home = false, lastHomeAt = heard, now = gone, network = homeWifi, homeNetwork = homeWifi))
-    @Test fun silentOnAnotherWifiIsAway() =
-        assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, network = otherWifi, homeNetwork = homeWifi))
-    @Test fun silentWithoutWifiIsAway() =
-        assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, network = null, homeNetwork = homeWifi))
-    @Test fun silentBeforeTheTvWasEverReachedIsAway() =
-        assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, network = homeWifi, homeNetwork = null))
-    @Test fun noWifiAndNoHomeNetworkIsAwayNotAsleep() =
-        assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, network = null, homeNetwork = null))
+        assertEquals(Presence.SEARCHING, presence(home = false, lastHomeAt = heard, now = quiet, onHomeWifi = false))
+    @Test fun silentOnTheHomeWifiIsAsleep() =
+        assertEquals(Presence.ASLEEP, presence(home = false, lastHomeAt = heard, now = gone, onHomeWifi = true))
+    @Test fun silentElsewhereOrWithoutWifiIsAway() =
+        assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, onHomeWifi = false))
+
+    // Started because the receiver's probe found the bridge silent on the home Wi-Fi.
+    @Test fun probedAsleepOnTheHomeWifiIsAsleepAtOnce() =
+        assertEquals(Presence.ASLEEP, presence(home = false, lastHomeAt = heard, now = heard, onHomeWifi = true, probedAsleep = true))
+    @Test fun probedAsleepOffTheHomeWifiStillGetsItsTwoMinutes() =
+        assertEquals(Presence.SEARCHING, presence(home = false, lastHomeAt = heard, now = quiet, onHomeWifi = false, probedAsleep = true))
+    @Test fun probedAsleepOffTheHomeWifiIsAwayAfterThem() =
+        assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, onHomeWifi = false, probedAsleep = true))
+    @Test fun probedAsleepButConnectedIsHome() =
+        assertEquals(Presence.HOME, presence(home = true, lastHomeAt = heard, now = heard, onHomeWifi = true, probedAsleep = true))
 
     // The bridge showed a certificate other than the pinned one, and the phone stopped trying it.
     @Test fun certificateChangedShowsAtOnce() =
-        assertEquals(Presence.CERT_CHANGED, presence(home = false, lastHomeAt = heard, now = quiet, network = homeWifi, homeNetwork = homeWifi, certChanged = true))
+        assertEquals(Presence.CERT_CHANGED, presence(home = false, lastHomeAt = heard, now = quiet, onHomeWifi = true, certChanged = true))
     @Test fun certificateChangedOnTheHomeWifiIsNotAsleep() =
-        assertEquals(Presence.CERT_CHANGED, presence(home = false, lastHomeAt = heard, now = gone, network = homeWifi, homeNetwork = homeWifi, certChanged = true))
-    @Test fun certificateChangedOnAnotherWifiIsStillAway() =
-        assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, network = otherWifi, homeNetwork = homeWifi, certChanged = true))
-    @Test fun certificateChangedWithoutWifiIsStillAway() =
-        assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, network = null, homeNetwork = homeWifi, certChanged = true))
+        assertEquals(Presence.CERT_CHANGED, presence(home = false, lastHomeAt = heard, now = gone, onHomeWifi = true, certChanged = true))
+    @Test fun certificateChangedElsewhereIsStillAway() =
+        assertEquals(Presence.AWAY, presence(home = false, lastHomeAt = heard, now = gone, onHomeWifi = false, certChanged = true))
+
+    // What a receiver does when Wi-Fi comes up or the phone has started.
+    @Test fun bridgeAnsweringIsHome() = assertEquals(Presence.HOME, probed(answered = true, onHomeWifi = false))
+    @Test fun silentBridgeOnTheHomeWifiStartsTheLinkAsleep() = assertEquals(Presence.ASLEEP, probed(answered = false, onHomeWifi = true))
+    @Test fun silentBridgeElsewhereIsAway() = assertEquals(Presence.AWAY, probed(answered = false, onHomeWifi = false))
 }

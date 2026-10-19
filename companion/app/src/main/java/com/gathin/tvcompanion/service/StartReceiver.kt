@@ -7,15 +7,15 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.util.Log
 import com.gathin.tvcompanion.CompanionApp
+import com.gathin.tvcompanion.tv.Presence
 import com.gathin.tvcompanion.tv.WifiWatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * After the phone starts or the app is updated: asks again to be woken when Wi-Fi comes up, and
- * starts the link service if the phone is home.
+ * starts the link service if the phone is home, the TV on or not.
  */
 class StartReceiver : BroadcastReceiver() {
 
@@ -30,7 +30,7 @@ class StartReceiver : BroadcastReceiver() {
     }
 }
 
-/** A Wi-Fi network came up ([WifiWatch.registerWakeups]): starts the link service if the bridge answers on it. */
+/** A Wi-Fi network came up ([WifiWatch.registerWakeups]): starts the link service if it is the home one. */
 class WifiUpReceiver : BroadcastReceiver() {
 
     override fun onReceive(ctx: Context, intent: Intent) {
@@ -39,8 +39,10 @@ class WifiUpReceiver : BroadcastReceiver() {
 }
 
 /**
- * Starts the link service for [reason] if the app is set up and [HomeProbe] finds the bridge over
- * [network]. The probe runs past onReceive, within [PROBE_LIMIT_MS].
+ * Starts the link service for [reason] if the app is set up and [HomeProbe] finds the phone home
+ * over [network]: the bridge answers, or the TV is in standby on the home Wi-Fi, where the service
+ * waits for it asleep, so the card comes by itself once the TV is on and plays. The probe runs
+ * past onReceive, the bridge getting [PROBE_LIMIT_MS] of it.
  */
 private fun BroadcastReceiver.startIfHome(ctx: Context, reason: String, network: Network?) {
     if (!CompanionApp.link.store.isSetUp) return
@@ -48,15 +50,23 @@ private fun BroadcastReceiver.startIfHome(ctx: Context, reason: String, network:
     val pending = goAsync()
     CoroutineScope(Dispatchers.IO).launch {
         try {
-            val home = withTimeoutOrNull(PROBE_LIMIT_MS) { HomeProbe.isHome(app, network) } == true
-            Log.i(TAG, "probe $reason: " + if (home) "home" else "not home")
-            if (home) TvLinkService.start(app, reason)
+            when (HomeProbe.probe(app, network, PROBE_LIMIT_MS)) {
+                Presence.HOME -> {
+                    Log.i(TAG, "probe $reason: home")
+                    TvLinkService.start(app, reason)
+                }
+                Presence.ASLEEP -> {
+                    Log.i(TAG, "probe $reason: asleep")
+                    TvLinkService.start(app, reason, asleep = true)
+                }
+                else -> Log.i(TAG, "probe $reason: not home")
+            }
         } finally {
             pending.finish()
         }
     }
 }
 
-/** Well inside the ten seconds a receiver gets. */
+/** With the look at the home Wi-Fi after it, well inside the ten seconds a receiver gets. */
 private const val PROBE_LIMIT_MS = 9_000L
 private const val TAG = "TvCompanion"

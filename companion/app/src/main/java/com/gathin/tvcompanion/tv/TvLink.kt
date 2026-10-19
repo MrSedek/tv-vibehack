@@ -1,6 +1,7 @@
 package com.gathin.tvcompanion.tv
 
 import android.content.Context
+import android.net.Network
 import android.util.Log
 import com.gathin.tvcompanion.bridge.BridgeClient
 import com.gathin.tvcompanion.bridge.Links
@@ -47,10 +48,9 @@ class TvLink(ctx: Context) {
 
     /**
      * The Wi-Fi network the bridge last let the phone in over, as `Network.getNetworkHandle()`; null
-     * until it has. Silence on this network means the TV sleeps; on another, that the phone left.
+     * until it has in this process. See [isHomeWifi].
      */
-    @Volatile var homeNetwork: Long? = null
-        private set
+    @Volatile private var homeNetwork: Long? = null
 
     /** Browses for the bridge while the TV sleeps; guarded by this. */
     private var wakeWatch: AutoCloseable? = null
@@ -69,9 +69,21 @@ class TvLink(ctx: Context) {
                 }
             }
         }
+        // Where the bridge lets the phone in is home: that network for as long as it stays up, and
+        // what it looks like for after a reconnect or a restart. What it looks like is kept up to
+        // date while the bridge is in, since part of it (the router's IPv6 address) can come later;
+        // another Wi-Fi coming up meanwhile is not where the connection goes.
         scope.launch {
-            combine(bridge.link, wifi.network) { link, network -> network?.takeIf { link == BridgeClient.Link.HOME } }
-                .collect { network -> if (network != null) homeNetwork = network.networkHandle }
+            val over = BridgeNetwork<Network>()
+            combine(bridge.link, wifi.network, wifi.identity) { link, network, identity -> Triple(link, network, identity) }
+                .collect { (link, network, identity) ->
+                    val home = over.seen(link == BridgeClient.Link.HOME, network) ?: return@collect
+                    homeNetwork = home.networkHandle
+                    if (identity != null && identity != store.homeWifi) {
+                        store.homeWifi = identity
+                        Log.i(TAG, "home wifi remembered")
+                    }
+                }
         }
         // Each now decides whether the opened shelf item still lends its title.
         scope.launch {
@@ -97,6 +109,20 @@ class TvLink(ctx: Context) {
         tvAsleep(false)
         bridge.stop()
         remote.disconnect()
+    }
+
+    /**
+     * Whether [network] is the home Wi-Fi, where a bridge that does not answer means a TV in standby
+     * rather than a phone that has left: the network the bridge last let the phone in over, while it
+     * stays up, or one that looks as that one did ([TvStore.homeWifi]), which is how home is known
+     * again after a reconnect or a restart of the phone or the app. A Wi-Fi elsewhere that is set up
+     * just like home passes too: only its SSID would tell them apart, and that needs the location
+     * permission.
+     */
+    fun isHomeWifi(network: Network): Boolean {
+        if (network.networkHandle == homeNetwork) return true
+        val home = store.homeWifi ?: return false
+        return wifi.identityOf(network)?.let(home::sameAs) == true
     }
 
     /** Launches the TV's app [pkg] through the bridge's trampoline; false while the Remote service is not ready. */
@@ -150,5 +176,25 @@ class TvLink(ctx: Context) {
 
     private companion object {
         const val TAG = "TvCompanion"
+    }
+}
+
+/**
+ * The Wi-Fi network the bridge's connection goes over: the one in use when the bridge let the phone
+ * in. Another network that comes up while it is in is not where the connection goes. Kept apart
+ * from [TvLink] so it can be tested; [N] is the network.
+ */
+internal class BridgeNetwork<N : Any> {
+
+    private var over: N? = null
+
+    /** The bridge is in ([home]) or not, with [network] in use: the network that is home now, or null. */
+    fun seen(home: Boolean, network: N?): N? {
+        if (!home) {
+            over = null
+            return null
+        }
+        if (over == null) over = network
+        return network?.takeIf { it == over }
     }
 }

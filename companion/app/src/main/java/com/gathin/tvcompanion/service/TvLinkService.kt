@@ -51,9 +51,10 @@ import kotlinx.coroutines.withContext
  * alone starts and stops [com.gathin.tvcompanion.tv.TvLink]. Its notification is quiet while nothing
  * plays and the media session's card while something does. It runs only on Wi-Fi: started without
  * it, it stops at once. It stops when Wi-Fi goes, and when the bridge has been silent for two
- * minutes on another Wi-Fi than the one it was last reached over; on that same Wi-Fi the TV is only
- * asleep, and the service waits for it. A bridge that showed another certificate is waited for the
- * same way, with the notification saying so, until the app pairs it again.
+ * minutes on a Wi-Fi other than the home one ([com.gathin.tvcompanion.tv.TvLink.isHomeWifi]); on the
+ * home Wi-Fi the TV is only asleep, and the service waits for it. Started asleep, after a probe found
+ * the bridge silent there, it waits from the start. A bridge that showed another certificate is
+ * waited for the same way, with the notification saying so, until the app pairs it again.
  */
 @OptIn(UnstableApi::class)
 class TvLinkService : Service() {
@@ -69,6 +70,11 @@ class TvLinkService : Service() {
     private var watching = false
     /** The service has asked to stop; nothing is posted after that. */
     private var stopping = false
+    /**
+     * Started asleep: a probe found the bridge silent on the home Wi-Fi just before. Until the
+     * bridge lets the phone in; a later silence gets its two minutes to answer again.
+     */
+    private var probedAsleep = false
 
     private var mirror = Mirror.IDLE
     private var shown = Presence.SEARCHING
@@ -102,6 +108,7 @@ class TvLinkService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val reason = intent?.getStringExtra(EXTRA_REASON) ?: "restart"
         stopping = false
+        if (intent?.getBooleanExtra(EXTRA_ASLEEP, false) == true) probedAsleep = true
         // Every start through startForegroundService has to be answered with startForeground.
         if (!post(force = true)) {
             stopSelf()
@@ -161,14 +168,15 @@ class TvLinkService : Service() {
             home = bridge == BridgeClient.Link.HOME,
             lastHomeAt = link.bridge.lastHomeAt,
             now = SystemClock.elapsedRealtime(),
-            network = link.wifi.network.value?.networkHandle,
-            homeNetwork = link.homeNetwork,
+            onHomeWifi = link.wifi.network.value?.let(link::isHomeWifi) == true,
             certChanged = bridge == BridgeClient.Link.CERT_CHANGED,
+            probedAsleep = probedAsleep,
         )
     }
 
     /** Checked on every change of the bridge or Wi-Fi and every [CHECK_EVERY_MS]; only a change does anything. */
     private fun arrived(p: Presence) {
+        if (p == Presence.HOME) probedAsleep = false
         if (stopping || p == shown) return
         if (p == Presence.AWAY) {
             stop("away")
@@ -302,6 +310,7 @@ class TvLinkService : Service() {
     companion object {
         private const val TAG = "TvCompanion"
         private const val EXTRA_REASON = "reason"
+        private const val EXTRA_ASLEEP = "asleep"
         private const val SESSION_ID = "tv"
         /** How often the service checks whether the TV has gone. */
         private const val CHECK_EVERY_MS = 10_000L
@@ -323,11 +332,12 @@ class TvLinkService : Service() {
 
         /**
          * Starts the service, or tells the running one to bring up whatever is down; [reason] is for
-         * the log. From the background the system allows it only while the app is exempt from
-         * battery optimisation.
+         * the log. [asleep]: a probe has just found the bridge silent on the home Wi-Fi, so the
+         * service waits for the TV from the start. From the background the system allows it only
+         * while the app is exempt from battery optimisation.
          */
-        fun start(ctx: Context, reason: String) {
-            val intent = Intent(ctx, TvLinkService::class.java).putExtra(EXTRA_REASON, reason)
+        fun start(ctx: Context, reason: String, asleep: Boolean = false) {
+            val intent = Intent(ctx, TvLinkService::class.java).putExtra(EXTRA_REASON, reason).putExtra(EXTRA_ASLEEP, asleep)
             try {
                 ctx.startForegroundService(intent)
             } catch (e: IllegalStateException) {

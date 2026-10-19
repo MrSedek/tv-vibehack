@@ -8,8 +8,9 @@ import java.util.UUID
 
 /**
  * What the phone remembers about its TV, in the private preferences "tv" (left out of backups):
- * where the TV is, whether its Remote service knows this phone, and the bridge's token and pinned
- * certificate fingerprint. The Remote client key itself is in AndroidKeyStore.
+ * where the TV is, whether its Remote service knows this phone, the bridge's token and pinned
+ * certificate fingerprint, and what the home Wi-Fi looks like. The Remote client key itself is in
+ * AndroidKeyStore.
  */
 class TvStore(ctx: Context) {
 
@@ -62,6 +63,14 @@ class TvStore(ctx: Context) {
     val isSetUp: Boolean
         get() = host != null && remotePaired && bridgeToken != null
 
+    /**
+     * What the home Wi-Fi looked like when the bridge last let the phone in over it, so that it is
+     * known again after a reconnect or a restart; see [TvLink.isHomeWifi].
+     */
+    var homeWifi: WifiIdentity?
+        get() = prefs.getString(HOME_WIFI, null)?.let(WifiIdentity::decode)
+        set(value) = prefs.edit { if (value == null) remove(HOME_WIFI) else putString(HOME_WIFI, value.encode()) }
+
     private companion object {
         const val HOST = "host"
         const val TV_NAME = "tv_name"
@@ -69,5 +78,6 @@ class TvStore(ctx: Context) {
         const val REMOTE_PAIRED = "remote_paired"
         const val BRIDGE_TOKEN = "bridge_token"
         const val BRIDGE_FINGERPRINT = "bridge_fingerprint"
+        const val HOME_WIFI = "home_wifi"
     }
 }

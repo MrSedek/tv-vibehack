@@ -206,11 +206,17 @@ without battery optimisation, which lets the app start its link to the TV on its
 also add TV Remote to the "Never auto sleeping apps" list (Settings → Battery → Background usage
 limits), or One UI puts it to sleep and the card stops coming on its own.
 
-**Coming and going.** The app doesn't have to be open. When the phone joins a Wi-Fi network,
-Android wakes the app, which checks that the bridge answers on that network and then starts its
-link service by itself (`service start wifi` in `adb logcat -s TvCompanion`); the bridge and the
-Remote service are connected a fraction of a second later. When Wi-Fi is lost, the service stops
-at once. Tested on 2026-10-19 with the release build and the app closed.
+**Coming and going.** The app doesn't have to be open. When the phone joins a Wi-Fi network or
+starts up, Android wakes the app, which checks whether the bridge answers on that network. If it
+does, the app starts its link service by itself (`probe wifi: home`, then `service start wifi` in
+`adb logcat -s TvCompanion`), and the bridge and the Remote service are connected a fraction of a
+second later; tested on 2026-10-19 with the release build and the app closed. If the bridge doesn't
+answer but the network is the home Wi-Fi, the TV is off: the service starts all the same and waits
+for it as "TV is asleep" (`probe wifi: asleep`), so the card still comes by itself once the TV is
+on and plays. The app knows the home Wi-Fi by what its router hands out, which it notes each time
+the bridge lets it in: the subnet, the gateway, the DHCP and DNS servers, the search domain, and
+the router's IPv6 address if there is one. The network's name would need the location permission.
+When Wi-Fi is lost, the service stops at once.
 
 **Now Bar.** While the TV plays something (in any app with a media session), the app's
 notification becomes a media card: title, cover, progress, play/pause, and ±10 s or next/previous
@@ -233,6 +239,9 @@ What it can't do:
 - When the TV is off, the stick stays powered but leaves Wi-Fi. The phone shows "TV is asleep"
   («ТВ спит») and reconnects within a second of the stick announcing itself over mDNS once the TV
   is back on. The phone cannot wake the TV from standby.
+- Another Wi-Fi that hands out exactly what home does (the same subnet, gateway, DHCP and DNS
+  servers and search domain, and no other IPv6 router) looks like home. There the phone shows "TV
+  is asleep" until it leaves that network.
 - Home network only: the app reaches the TV over Wi-Fi and never over mobile data, and away from
   home it does nothing. No iPhone.
 

@@ -22,8 +22,11 @@ Android-обвязка (`RemoteClient`, `BridgeClient`, `TvLinkService`, `TvPlay
 ## Global Constraints
 
 - Проект `companion/` в корне репозитория, модуль `:app`. Пакет и `applicationId` `com.gathin.tvcompanion`.
-  `minSdk 33`, `compileSdk 36`, `targetSdk 36` (не поднимать: Android 17 ограничивает доступ
-  к локальной сети приложениям с `targetSdk 37`). `versionCode 1`, `versionName "1.0"`.
+  `minSdk 33`, `compileSdk 37`, `targetSdk 36`. `compileSdk 37` — потому что Compose BOM 2026.09.00
+  (Compose 1.12.1), `core-ktx` 1.19.1 и `lifecycle-runtime-compose` 2.11.0 ниже 37 не проходят
+  `checkDebugAarMetadata` (Task 1; платформу android-37 AGP ставит в SDK сам). `targetSdk` не поднимать:
+  Android 17 ограничивает доступ к локальной сети приложениям с `targetSdk 37`. `versionCode 1`,
+  `versionName "1.0"`.
 - Версии (проверены 2026-10-19; AGP 9.4.1, Kotlin 2.4.20 и Gradle 9.8.0 уже в кэше этого Mac):
   Gradle 9.8.0; AGP 9.4.1 со встроенным Kotlin; плагин `org.jetbrains.kotlin.plugin.compose` 2.4.20;
   Compose BOM 2026.09.00; `androidx.activity:activity-compose` 1.13.0;
@@ -164,9 +167,27 @@ Android-обвязка (`RemoteClient`, `BridgeClient`, `TvLinkService`, `TvPlay
 - ARTEMIS: `mobile_run_task(task_desc=..., model="Flash", device_serial=S)` для коротких действий
   в интерфейсе; `mobile_get_device_state(view_type="screenshot"|"hierarchy", device_serial=S)` — смотреть
   экран. Статус задачи проверять `mobile_manage_task` не реже раза в минуту. Любая ошибка ARTEMIS —
-  сначала `mobile_diagnose(device_serial=S)`. Экран блокировки телефона ARTEMIS не снимает: перед
-  проверками в приложении попросить пользователя разблокировать телефон; для проверок на экране
-  блокировки — `$A -s "$S" shell input keyevent KEYCODE_SLEEP`, через 2 с `KEYCODE_WAKEUP`.
+  сначала `mobile_diagnose(device_serial=S)`. Блокировку телефона ARTEMIS не снимает (кроме
+  отложенной, см. ниже): перед проверками в приложении попросить пользователя разблокировать телефон;
+  для проверок на экране блокировки — `$A -s "$S" shell input keyevent KEYCODE_SLEEP`, через 2 с
+  `KEYCODE_WAKEUP`.
+- **Экран блокировки — без `mobile_run_task`** (Task 1, шаг 6). Экран блокировки дремлет через ~5 с
+  после последнего касания, а шаг ARTEMIS идёт примерно столько же: касания ARTEMIS попадают в дремлющий
+  экран. Когда кончается «Отложенная блокировка» One UI, ARTEMIS не запускает задачу («Device Locked»,
+  `mobile_diagnose` — `blocked`). А при старте задачи ARTEMIS шлёт `wm dismiss-keyguard`, и пока
+  блокировка отложена, это может разблокировать телефон. Поэтому на экране блокировки:
+  - смотреть — `mobile_get_device_state(view_type="screenshot"|"hierarchy", device_serial=S)`;
+  - нажимать — `$A -s "$S" shell input tap X Y` в центр границ элемента из `view_type="hierarchy"`.
+    Границы там — в тысячных долях экрана: `X = (x1 + x2) / 2 × W / 1000`, `Y = (y1 + y2) / 2 × H / 1000`,
+    `W×H` — из `$A -s "$S" shell wm size` (`Override size`, если есть, иначе `Physical size`; у SM-S948B
+    1440×3120). Пример из Task 1: «Приостановить» [504,916]–[587,955] → `input tap 786 2919`. Если экран
+    задремал после чтения иерархии, сначала `KEYCODE_WAKEUP`, потом сразу `input tap`;
+  - итог нажатия проверять логом и `dumpsys`, затем снимком `mobile_get_device_state`.
+- `am` из adb shell запускает и останавливает только экспортированные службы (иначе
+  `Requires permission not exported from uid`), а broadcast неэкспортированному приёмнику молча не
+  доходит. Debug-компоненты, которыми управляет shell (`NowBarProbeService`, `DebugReceiver`), —
+  `exported="true"` с `android:permission="android.permission.DUMP"`: её держит shell, обычные
+  приложения — нет.
 - Стик: `TV_HOST=192.168.1.155 tools/venv/bin/python -I tools/tv.py '<команда>'`, тестовый клиент —
   `TV_HOST=192.168.1.155 tools/venv/bin/python -I tools/companion.py ...`. Снимок экрана ТВ:
   `tools/tv.py 'screencap -p /data/local/tmp/s.png'`, `tools/tv.py --pull /data/local/tmp/s.png <scratchpad>/s.png`,
@@ -208,8 +229,10 @@ Android-обвязка (`RemoteClient`, `BridgeClient`, `TvLinkService`, `TvPlay
   `build.gradle.kts` объявляет плагины `apply false`. `gradle.properties`: `org.gradle.jvmargs=-Xmx2g`,
   `android.useAndroidX=true`, `kotlin.code.style=official`. Иконки — векторные: белый контур ТВ на чёрном.
 - [ ] **Step 2: Собрать.** `./gradlew :app:assembleDebug -q --console=plain`. Ожидание: `BUILD SUCCESSFUL`.
-- [ ] **Step 3: Заглушка.** Debug-манифест объявляет `NowBarProbeService` (`exported="false"`,
-  `foregroundServiceType="connectedDevice|mediaPlayback"`) и разрешение
+- [ ] **Step 3: Заглушка.** Debug-манифест объявляет `NowBarProbeService` (`exported="true"` с
+  `android:permission="android.permission.DUMP"`: с `exported="false"` команда шага 4 из adb shell
+  падает с `Requires permission not exported from uid`, а DUMP держит shell и не получают обычные
+  приложения; `foregroundServiceType="connectedDevice|mediaPlayback"`) и разрешение
   `FOREGROUND_SERVICE_MEDIA_PLAYBACK`. Служба: Media3 `MediaSession` (id `probe`) над `SimpleBasePlayer`
   с одним элементом — название «Тестовая карточка», исполнитель «ТВ-пульт», длительность 10 мин,
   обложка — однотонный bitmap 320×180, состояние «играет» с позицией `PositionSupplier.getExtrapolating`;
@@ -227,10 +250,12 @@ Android-обвязка (`RemoteClient`, `BridgeClient`, `TvLinkService`, `TvPlay
 - [ ] **Step 5: Now Bar.** Погасить и зажечь экран (см. «Как запускать»), не разблокируя.
   `mobile_get_device_state(view_type="screenshot", device_serial=S)` и `view_type="hierarchy"`.
   Ожидание: внизу экрана блокировки карточка Now Bar с «Тестовая карточка», обложкой и кнопкой паузы.
-- [ ] **Step 6: Пауза из Now Bar.** ARTEMIS Flash: «The phone is locked. Do not unlock it. In the Now Bar
-  at the bottom of the lock screen there is a media card titled 'Тестовая карточка'. Tap its pause button
-  once, then report whether the button now shows play.» Ожидание: в логе `probe pause`, в
-  `dumpsys media_session` состояние 2 (`PAUSED`).
+- [ ] **Step 6: Пауза из Now Bar.** Не разблокируя, нажать кнопку паузы карточки «Тестовая карточка»
+  способом для экрана блокировки (см. «Как запускать»): границы «Приостановить» из
+  `mobile_get_device_state(view_type="hierarchy", device_serial=S)` → `$A -s "$S" shell input tap X Y`.
+  Не `mobile_run_task`: на экране блокировки ARTEMIS не успевает до дрёмы экрана и может его снять.
+  Ожидание: в логе `probe pause`, в `dumpsys media_session` состояние 2 (`PAUSED`), на снимке
+  `mobile_get_device_state(view_type="screenshot")` у карточки кнопка «играть».
 - [ ] **Step 7: Развилка.** Если в шагах 5–6 карточки нет: остановить заглушку
   (`am start-foreground-service -n ... -a com.gathin.tvcompanion.PROBE_STOP`), попросить пользователя
   проверить, что в настройках экрана блокировки Now Bar включён для медиа, и повторить шаги 4–6 сначала
@@ -1227,11 +1252,13 @@ class DiscoveryTest {
   `tools/tv.py "am start -a android.intent.action.VIEW -d 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' org.smarttube.beta"`.
   Ожидание: время строки `card PLAYING ...` в `logcat -v epoch` телефона не позже чем через 3 с после
   `now playing org.smarttube.beta` в `tools/tv.py 'logcat -d -v epoch -s TvBridge'` (часы обоих
-  синхронизированы по сети); снимок ARTEMIS — карточка Now Bar с названием, обложкой и прогрессом.
-- [ ] **Step 8: Критерий 1, пауза.** ARTEMIS Flash: «The phone is locked; do not unlock. Tap the pause
-  button on the Now Bar media card once.» Ожидание: от `ctl pause` в логе телефона до
-  `now paused` в логе бриджа не больше 1 с; `tools/tv.py 'dumpsys media_session | grep -m3 state='` —
-  пауза.
+  синхронизированы по сети); снимок `mobile_get_device_state(view_type="screenshot")` — карточка Now Bar
+  с названием, обложкой и прогрессом.
+- [ ] **Step 8: Критерий 1, пауза.** Не разблокируя, нажать паузу на карточке Now Bar способом для
+  экрана блокировки (см. «Как запускать»; как в Task 1, шаг 6): границы кнопки паузы из
+  `mobile_get_device_state(view_type="hierarchy")` → `$A -s "$S" shell input tap X Y`, не `mobile_run_task`.
+  Ожидание: от `ctl pause` в логе телефона до `now paused` в логе бриджа не больше 1 с;
+  `tools/tv.py 'dumpsys media_session | grep -m3 state='` — пауза.
 - [ ] **Step 9: Качелька громкости.** Пока карточка видна на заблокированном экране:
   `$A -s "$S" shell input keyevent KEYCODE_VOLUME_UP`. Ожидание: в логе телефона нажатие `VOLUME_UP`
   ушло в Remote service. Если нет — записать для README, что качелька на One UI 9 до ТВ не доходит
@@ -1330,7 +1357,8 @@ class TouchpadTest {
   SmartTube (записать её название и `pos` из `companion.py get shelf`) → через 10 с
   `tools/tv.py 'dumpsys media_session'`: SmartTube играет с позиции около `pos` (±15 с). На телефоне
   `dumpsys media_session` показывает у сессии `tv` название этой карточки (SmartTube по ссылке
-  названия не шлёт — сработал запасной путь), а карточка Now Bar — его же. `key HOME`.
+  названия не шлёт — сработал запасной путь), а карточка Now Bar — его же (погасить и зажечь экран,
+  снимок `mobile_get_device_state`, см. «Как запускать»). `key HOME`.
 - [ ] **Step 4: Commit.** `git commit -m "Open the TV's apps and continue-watching items from the phone"`.
 
 ---

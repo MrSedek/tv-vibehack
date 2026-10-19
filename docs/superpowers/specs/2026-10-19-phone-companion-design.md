@@ -186,7 +186,8 @@ iPhone и Live Activity; управление не из дома; облачны
 
 Новый Gradle-проект `companion/` в корне репозитория. Kotlin, Jetpack Compose (Material 3, тёмная тема
 как у лаунчера), Media3, protobuf-lite. Пакет `com.gathin.tvcompanion`, имя «ТВ-пульт». minSdk 33,
-compileSdk и targetSdk 36. Подписывается тем же `TVHOME_KEYSTORE`, если он задан, иначе debug-ключом.
+compileSdk 37 (ниже не собираются нужные версии Compose и AndroidX), targetSdk 36. Подписывается тем же
+`TVHOME_KEYSTORE`, если он задан, иначе debug-ключом.
 
 ### Компоненты
 

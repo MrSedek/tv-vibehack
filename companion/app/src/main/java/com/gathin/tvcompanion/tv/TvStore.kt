@@ -9,8 +9,8 @@ import java.util.UUID
 /**
  * What the phone remembers about its TV, in the private preferences "tv" (left out of backups):
  * where the TV is, whether its Remote service knows this phone, the bridge's token and pinned
- * certificate fingerprint, and what the home Wi-Fi looks like. The Remote client key itself is in
- * AndroidKeyStore.
+ * certificate fingerprint, what the home Wi-Fi looks like, and how far the setup got. The Remote
+ * client key itself is in AndroidKeyStore.
  */
 class TvStore(ctx: Context) {
 
@@ -59,9 +59,17 @@ class TvStore(ctx: Context) {
         remove(BRIDGE_FINGERPRINT)
     }
 
-    /** Both pairings are done: the app can skip the setup. */
+    /** Both pairings are done; the setup may still have its last step to show ([setupFinished]). */
     val isSetUp: Boolean
         get() = host != null && remotePaired && bridgeToken != null
+
+    /**
+     * The user has been through the setup's last step, the background one, whatever they allowed
+     * there. Until then the app opens on that step again, however it was left.
+     */
+    var setupFinished: Boolean
+        get() = prefs.getBoolean(SETUP_FINISHED, false)
+        set(value) = prefs.edit { putBoolean(SETUP_FINISHED, value) }
 
     /**
      * What the home Wi-Fi looked like when the bridge last let the phone in over it, so that it is
@@ -78,6 +86,7 @@ class TvStore(ctx: Context) {
         const val REMOTE_PAIRED = "remote_paired"
         const val BRIDGE_TOKEN = "bridge_token"
         const val BRIDGE_FINGERPRINT = "bridge_fingerprint"
+        const val SETUP_FINISHED = "setup_finished"
         const val HOME_WIFI = "home_wifi"
     }
 }

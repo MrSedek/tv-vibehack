@@ -78,10 +78,28 @@ import kotlinx.coroutines.launch
 /** The setup's steps, in order. */
 enum class SetupStep { FIND, CODE, BRIDGE, BACKGROUND }
 
+/** Where the app opens, as far as the setup goes. */
+internal object Setup {
+
+    /**
+     * Where the app opens: the setup's first step until both pairings are done ([paired]); then its
+     * last step, [SetupStep.BACKGROUND], until the user has been through it ([finished]), so an
+     * activity recreated there (a rotation, a swipe from recents, the process gone) comes back to it
+     * rather than skipping it for good; then the tabs (null). A phone with everything that step asks
+     * for [allowed] has nothing left to do there, as with one set up before the step was remembered.
+     */
+    fun from(paired: Boolean, finished: Boolean, allowed: Boolean): SetupStep? = when {
+        !paired -> SetupStep.FIND
+        finished || allowed -> null
+        else -> SetupStep.BACKGROUND
+    }
+}
+
 /**
  * Setting up from [start]: [SetupStep.FIND] for a new phone, [SetupStep.CODE] to pair again with the
- * TV already in the store. [onDone] when every step is through; from [SetupStep.CODE], once the TV
- * has taken the code.
+ * TV already in the store, [SetupStep.BACKGROUND] for a setup left at its last step. [onDone] when
+ * every step is through, which the store remembers; from [SetupStep.CODE], once the TV has taken the
+ * code.
  */
 @Composable
 fun SetupScreen(link: TvLink, start: SetupStep, onDone: () -> Unit) {
@@ -124,7 +142,10 @@ fun SetupScreen(link: TvLink, start: SetupStep, onDone: () -> Unit) {
                     },
                 )
                 SetupStep.BRIDGE -> BridgeStep(link) { step = SetupStep.BACKGROUND }
-                SetupStep.BACKGROUND -> BackgroundStep(onDone)
+                SetupStep.BACKGROUND -> BackgroundStep {
+                    link.store.setupFinished = true
+                    onDone()
+                }
             }
         }
     }
@@ -338,6 +359,9 @@ private fun ColumnScope.BackgroundStep(onDone: () -> Unit) {
         }
     }
 }
+
+/** Notifications and running without battery optimisation, all the background step asks for, are both allowed. */
+fun backgroundAllowed(ctx: Context): Boolean = canNotify(ctx) && isExempt(ctx)
 
 private fun canNotify(ctx: Context): Boolean =
     ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED

@@ -50,9 +50,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * The app's only activity: the setup until both pairings are done, then the tabs. A TV that no
- * longer knows this phone sends it back to the code step, and from there straight to the tabs; a
- * bridge that shows another certificate is paired again from the tabs, as the setup pairs it.
+ * The app's only activity: the setup until both pairings are done and the user has been through
+ * its last step ([Setup.from]), then the tabs. A TV that no longer knows this phone sends it back to
+ * the code step, and from there straight to the tabs; a bridge that shows another certificate is
+ * paired again from the tabs, as the setup pairs it.
  */
 class MainActivity : ComponentActivity() {
 
@@ -64,10 +65,14 @@ class MainActivity : ComponentActivity() {
         WifiWatch.registerWakeups(this)
         setContent {
             CompanionTheme {
-                var setUp by remember { mutableStateOf(link.store.isSetUp) }
+                // Read again whenever the activity is made: the store says how far the setup got.
+                var setupFrom by remember {
+                    mutableStateOf(Setup.from(link.store.isSetUp, link.store.setupFinished, backgroundAllowed(this@MainActivity)))
+                }
                 var pairingAgain by rememberSaveable { mutableStateOf(false) }
+                val from = setupFrom
                 when {
-                    !setUp -> SetupScreen(link, SetupStep.FIND, onDone = { setUp = true })
+                    from != null -> SetupScreen(link, from, onDone = { setupFrom = null })
                     pairingAgain -> {
                         BackHandler { pairingAgain = false }
                         SetupScreen(link, SetupStep.CODE, onDone = {

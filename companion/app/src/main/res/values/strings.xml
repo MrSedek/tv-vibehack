@@ -14,7 +14,7 @@
     <string name="setup_cert_changed">The TV\'s certificate changed</string>
     <string name="setup_repair">Pair again</string>
     <string name="setup_background_title">Background</string>
-    <string name="setup_background_text">So the card shows up on its own, TV Remote has to run without battery optimisation. On Samsung, also add it to \"Never sleeping apps\" (Settings → Battery → Background usage limits).</string>
+    <string name="setup_background_text">So the card shows up on its own, TV Remote has to run without battery optimisation. On Samsung, also add it to \"Never auto sleeping apps\" (Settings → Battery → Background usage limits).</string>
     <string name="setup_background_allow">Allow</string>
     <string name="setup_done">Done</string>
 

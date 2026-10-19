@@ -191,17 +191,26 @@ cd companion && ./gradlew :app:assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-Needs JDK 21 and the Android SDK; the build fetches platform 37 itself. With the `TVHOME_*`
-variables from `tools/make-keystore.sh` exported, the APK is signed with the launcher's key;
-without them, with this machine's debug key. Switching keys needs an
+Needs the Android SDK (the build fetches platform 37 itself) and JDK 17 or newer to run Gradle;
+the app targets Java 17. The unit tests need JDK 21 or newer: the emoji typing tests count
+graphemes with `BreakIterator`, which follows Unicode's grapheme clusters only from JDK 20 on.
+
+With the `TVHOME_*` variables from `tools/make-keystore.sh` exported, the APK is signed with the
+launcher's key; without them, with this machine's debug key. Switching keys needs an
 `adb uninstall com.gathin.tvcompanion` first, and pairing again.
 
 **Setup** takes one code. Pick the TV from the list the app finds on the network and type the code
 the TV shows: that pairs the phone with the TV's Remote service. The bridge then confirms the phone
 by itself, through that service, with no second code. Last, allow notifications and running
 without battery optimisation, which lets the app start its link to the TV on its own. On Samsung,
-also add TV Remote to the "Never sleeping apps" list (Settings → Battery → Background usage
+also add TV Remote to the "Never auto sleeping apps" list (Settings → Battery → Background usage
 limits), or One UI puts it to sleep and the card stops coming on its own.
+
+**Coming and going.** The app doesn't have to be open. When the phone joins a Wi-Fi network,
+Android wakes the app, which checks that the bridge answers on that network and then starts its
+link service by itself (`service start wifi` in `adb logcat -s TvCompanion`); the bridge and the
+Remote service are connected a fraction of a second later. When Wi-Fi is lost, the service stops
+at once. Tested on 2026-10-19 with the release build and the app closed.
 
 **Now Bar.** While the TV plays something (in any app with a media session), the app's
 notification becomes a media card: title, cover, progress, play/pause, and ±10 s or next/previous

@@ -76,14 +76,15 @@ class TvLink(ctx: Context) {
     /**
      * Brings up whatever is down; calling it again does no harm. The Remote service is connected
      * again from [RemoteClient.State.Off] and from [RemoteClient.State.Unpaired], after a new pairing;
-     * the bridge from anything but a changed certificate, and a bridge waiting to try again tries now.
+     * the bridge from anything but a changed certificate. A bridge waiting to try again tries now,
+     * and if the stored address does not answer it is looked for at others, even while the TV sleeps.
      */
     @Synchronized
     fun start() {
         wifi.start()
         store.host?.let(remote::connect)
         bridge.start()
-        bridge.retryNow()
+        bridge.retryNow(lookAround = true)
     }
 
     @Synchronized
@@ -96,8 +97,9 @@ class TvLink(ctx: Context) {
 
     /**
      * While the TV sleeps ([asleep]), the bridge is tried once a minute, and a passive mDNS browse
-     * tries it at once when the stick announces the bridge again. The bridge letting the phone in
-     * ends it, and so does [stop].
+     * tries it at once when the stick announces the bridge again; should the stick have come back
+     * at another address, that attempt looks for it there. The bridge letting the phone in ends it,
+     * and so does [stop].
      */
     @Synchronized
     fun tvAsleep(asleep: Boolean) {
@@ -105,7 +107,7 @@ class TvLink(ctx: Context) {
         if (asleep && wakeWatch == null) {
             wakeWatch = finder.watchBridges { name ->
                 Log.i(TAG, "bridge announced: $name")
-                bridge.retryNow()
+                bridge.retryNow(lookAround = true)
             }
         } else if (!asleep) {
             wakeWatch?.close()

@@ -83,8 +83,8 @@ class BridgeClient(
 
     /**
      * Set while the TV is in standby, which takes its stick off the network: failed attempts are
-     * then a minute apart, and the bridge is not looked for at other addresses. [retryNow] tries at
-     * once when the stick shows up again.
+     * then a minute apart, and the bridge is not looked for at other addresses unless [retryNow]
+     * asks for it. [retryNow] tries at once when the stick shows up again.
      */
     @Volatile var asleep: Boolean = false
 
@@ -92,6 +92,9 @@ class BridgeClient(
 
     /** Ends the pause before the next attempt; a wake-up sent during an attempt ends the pause after it. */
     private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    /** Whether a failed attempt looks for the bridge at other addresses; [retryNow] can ask for it while [asleep]. */
+    private val lookAround = LookAround()
 
     /** Guards [loop], [live] and every change of [link]. */
     private val lock = Any()
@@ -127,8 +130,13 @@ class BridgeClient(
         }
     }
 
-    /** Tries the bridge at once if the client is waiting to try again; otherwise the next pause is skipped. */
-    fun retryNow() {
+    /**
+     * Tries the bridge at once if the client is waiting to try again; otherwise the next pause is
+     * skipped. With [lookAround], the next attempt that fails looks for the bridge at other
+     * addresses even while [asleep]: a stick back from standby may have been given another one.
+     */
+    fun retryNow(lookAround: Boolean = false) {
+        if (lookAround) this.lookAround.ask()
         wake.trySend(Unit)
     }
 
@@ -167,7 +175,8 @@ class BridgeClient(
     /**
      * Connects, serves and connects again after [Reconnect.delayMs] until cancelled, or a minute
      * later while [asleep]. When the stored address does not answer, looks for the bridge at another
-     * one, except while [asleep]; a certificate other than the pinned one stops it.
+     * one, except while [asleep] without a [retryNow] that asked to look around; a certificate other
+     * than the pinned one stops it.
      */
     private suspend fun keepConnected() {
         val job = currentCoroutineContext().job
@@ -196,7 +205,8 @@ class BridgeClient(
             if (!publish(job, Link.CONNECTING)) return
             // A connection the session hung up on has said why already.
             if (!c.hungUp) Log.i(TAG, "bridge lost: $lost")
-            if (!c.connected && !asleep) {
+            // Spends an ask to look around whatever this attempt did.
+            if (lookAround.due(c.connected, asleep)) {
                 val moved = moved(host)
                 if (moved != null) {
                     store.host = moved

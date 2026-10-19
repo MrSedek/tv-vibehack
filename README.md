@@ -31,6 +31,7 @@ step with screenshots from the TV. If you'd rather do it by hand, the pieces are
 | [`PROMPT.md`](PROMPT.md) | The prompt. Brand-neutral; the assistant discovers your TV's bloat. |
 | [`launcher/`](launcher/) | The tvOS-style launcher. Edit `app/src/main/res/values/config.xml` for your dock, hidden apps and Live TV package, then run `build-and-install.sh`. |
 | [`launcher/bridge/`](launcher/bridge/) | Companion app that records where you paused in your players (and asks Jellyfin), for the launcher's continue-watching shelf. Also serves the phone companion. |
+| [`companion/`](companion/) | The phone companion for Samsung (One UI 9): a remote for the TV, and a Now Bar card on the phone for whatever the TV plays. |
 | [`launcher/measure.sh`](launcher/measure.sh) | Start time, warm return, frame and memory numbers from the TV, for before/after a change. |
 | [`tools/make-keystore.sh`](tools/make-keystore.sh) | One signing key for the launcher and the bridge, kept outside the repo. |
 | [`tools/tv.py`](tools/tv.py) | Pure-Python ADB client (shell, batch, push, pull). Works where the stock `adb` is blocked. |
@@ -167,9 +168,70 @@ tools/venv/bin/python -I tools/tv.py 'am broadcast -n com.gathin.tvbridge/.Confi
 tools/venv/bin/python -I tools/tv.py 'am broadcast -n com.gathin.tvbridge/.ConfigReceiver -a com.gathin.tvbridge.CONFIGURE --ez companion false'
 ```
 
+Forgetting a phone while that phone is connected currently crashes the bridge (a TV-side bug,
+being fixed).
+
 At most four phones are connected at once; a phone that stays silent for three minutes is dropped.
 The Remote service client is [androidtvremote2](https://github.com/tronikos/androidtvremote2)
 (Apache 2.0).
+
+### Phone companion (Samsung)
+
+[`companion/`](companion/) is the phone side: an Android app (`com.gathin.tvcompanion`, «ТВ-пульт»
+in Russian, "TV Remote" otherwise) for Samsung phones on One UI 9. It is a second remote for the TV,
+and it shows what the TV plays on the phone: start a video on the TV and a card with its title,
+cover, progress and a pause button appears in the Now Bar on the lock screen, without opening the
+app. Everything goes over the home Wi-Fi to the TV's Remote service and the bridge above; no cloud,
+no account.
+
+Build it and install it over adb (USB or wireless debugging on the phone):
+
+```bash
+cd companion && ./gradlew :app:assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+Needs JDK 21 and the Android SDK; the build fetches platform 37 itself. With the `TVHOME_*`
+variables from `tools/make-keystore.sh` exported, the APK is signed with the launcher's key;
+without them, with this machine's debug key. Switching keys needs an
+`adb uninstall com.gathin.tvcompanion` first, and pairing again.
+
+**Setup** takes one code. Pick the TV from the list the app finds on the network and type the code
+the TV shows: that pairs the phone with the TV's Remote service. The bridge then confirms the phone
+by itself, through that service, with no second code. Last, allow notifications and running
+without battery optimisation, which lets the app start its link to the TV on its own. On Samsung,
+also add TV Remote to the "Never sleeping apps" list (Settings → Battery → Background usage
+limits), or One UI puts it to sleep and the card stops coming on its own.
+
+**Now Bar.** While the TV plays something (in any app with a media session), the app's
+notification becomes a media card: title, cover, progress, play/pause, and ±10 s or next/previous
+where the player offers them. It shows in the Now Bar, on the lock screen and in the notification
+shade. One UI takes the card from the app's `connectedDevice` foreground service; no
+`mediaPlayback` type is needed. The card follows the TV within about half a second, and pause from
+the Now Bar reaches the TV in about 0.4 s. While nothing plays, the notification is a quiet "TV
+connected".
+
+**Remote.** A touchpad (swipe for the arrows, tap for OK, long press for a long OK), Back, Home,
+volume, mute, power, and the phone's keyboard for the TV's text fields. A swipe or a button press
+is on the wire 8–19 ms after the touch. Cyrillic typing works: the TV's input method appends
+whatever it gets, so the phone sends each edit as text to add and DEL presses. **Apps** opens any
+app on the TV; **Continue** is the launcher's shelf and reopens a video where it was left.
+
+What it can't do:
+
+- The volume rocker on the locked phone does not reach the TV on One UI 9. Use the volume buttons
+  in the app.
+- When the TV is off, the stick stays powered but leaves Wi-Fi. The phone shows "TV is asleep"
+  («ТВ спит») and reconnects within a second of the stick announcing itself over mDNS once the TV
+  is back on. The phone cannot wake the TV from standby.
+- Home network only: the app reaches the TV over Wi-Fi and never over mobile data, and away from
+  home it does nothing. No iPhone.
+
+The Remote v2 messages, `polo.proto` and `remotemessage.proto`, come from androidtvremote2 v0.3.2
+(Apache 2.0), which took them from Google's
+[google-tv-pairing-protocol](https://android.googlesource.com/platform/external/google-tv-pairing-protocol/)
+and [louis49/androidtv-remote](https://github.com/louis49/androidtv-remote). The app is set in
+Manrope, under the SIL Open Font License (`companion/FONT-LICENSE-OFL-Manrope.txt`).
 
 ## Talking to the TV by hand
 
@@ -219,4 +281,6 @@ Add your TV's debloat list, improve the launcher, or sharpen the prompt. See
 ## Licence
 
 MIT, see [`LICENSE`](LICENSE). The Outfit and Manrope typefaces are under the SIL Open Font
-License, see `launcher/FONT-LICENSE-OFL.txt` and `launcher/FONT-LICENSE-OFL-Manrope.txt`.
+License, see `launcher/FONT-LICENSE-OFL.txt` and `launcher/FONT-LICENSE-OFL-Manrope.txt`. The phone
+companion's two `.proto` files are under the Apache 2.0 licence, see
+[Phone companion (Samsung)](#phone-companion-samsung).

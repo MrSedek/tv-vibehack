@@ -1,5 +1,6 @@
 package com.gathin.tvcompanion.remote
 
+import android.os.SystemClock
 import android.util.Log
 import com.gathin.tvcompanion.bridge.Reconnect
 import com.gathin.tvcompanion.player.TvVolume
@@ -77,6 +78,9 @@ class RemoteClient(private val scope: CoroutineScope, private val sockets: () ->
     /** The session of the connection that made the client [State.Ready]. */
     private var live: RemoteSession? = null
 
+    /** The touch behind the key this thread is pressing, for [Connection.send]; see [key]. */
+    private val touch = ThreadLocal<Long?>()
+
     /** Keeps the command channel to [host] up; does nothing while it already is, or is trying to be. */
     fun connect(host: String) {
         synchronized(lock) {
@@ -100,10 +104,19 @@ class RemoteClient(private val scope: CoroutineScope, private val sockets: () ->
         }
     }
 
-    /** Presses [code]; false when the TV is not [State.Ready]. */
-    fun key(code: RemoteKeyCode, direction: RemoteDirection = RemoteDirection.SHORT): Boolean {
+    /**
+     * Presses [code]; false when the TV is not [State.Ready]. [touchedAt] is the uptime of the touch
+     * that pressed it: the press is then logged once it is written, with the time since that touch.
+     */
+    fun key(code: RemoteKeyCode, direction: RemoteDirection = RemoteDirection.SHORT, touchedAt: Long? = null): Boolean {
         val session = ready() ?: return false
-        session.key(code, direction)
+        // The session hands the key's message to Connection.send on this thread, before key returns.
+        touch.set(touchedAt)
+        try {
+            session.key(code, direction)
+        } finally {
+            touch.remove()
+        }
         return true
     }
 
@@ -197,11 +210,17 @@ class RemoteClient(private val scope: CoroutineScope, private val sockets: () ->
             val tls = plain.closeOnCancel { handshake(plain, host, COMMAND_PORT) }
             // The TV pings every 5 s; this long without a word, the connection is dead.
             tls.soTimeout = SILENCE_MS
-            val out = Channel<RemoteMessage>(Channel.UNLIMITED)
+            val out = Channel<Outgoing>(Channel.UNLIMITED)
             val connection = Connection(job, out, onStart)
             val writer = launch {
                 val stream = tls.outputStream
-                for (m in out) Framing.write(stream, m.toByteArray())
+                for (o in out) {
+                    Framing.write(stream, o.message.toByteArray())
+                    if (o.touchedAt != null) {
+                        val k = o.message.remoteKeyInject
+                        Log.i(TAG, "key ${k.keyCode.name} ${k.direction.name} +${SystemClock.uptimeMillis() - o.touchedAt}ms")
+                    }
+                }
             }
             try {
                 plain.closeOnCancel { connection.read(BufferedInputStream(tls.inputStream)) }
@@ -215,20 +234,23 @@ class RemoteClient(private val scope: CoroutineScope, private val sockets: () ->
         }
     }
 
+    /** A message for the writer; [touchedAt] is set on a key the user pressed, which is logged once written. */
+    private class Outgoing(val message: RemoteMessage, val touchedAt: Long?)
+
     /**
      * The session's host for one connection. [RemoteSession] calls it under its own lock, so nothing
      * here blocks: writes go to the writer's queue, the rest only sets state.
      */
     private inner class Connection(
         private val job: Job,
-        private val out: SendChannel<RemoteMessage>,
+        private val out: SendChannel<Outgoing>,
         private val onStart: () -> Unit,
     ) : RemoteSession.Host {
 
         val session = RemoteSession(this)
 
         override fun send(m: RemoteMessage) {
-            out.trySend(m)
+            out.trySend(Outgoing(m, if (m.hasRemoteKeyInject()) touch.get() else null))
         }
 
         override fun started(isOn: Boolean) {

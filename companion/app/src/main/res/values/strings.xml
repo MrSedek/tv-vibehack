@@ -24,6 +24,20 @@
     <string name="notif_searching">Looking for the TV…</string>
     <string name="notif_asleep">TV is asleep</string>
 
+    <string name="tab_remote">Remote</string>
+    <string name="remote_power_on">Turn the TV on</string>
+    <string name="remote_unpaired">This phone is no longer paired with the TV</string>
+    <string name="remote_offline">Remote not connected</string>
+    <string name="remote_keyboard">Keyboard</string>
+
+    <string name="cd_back">Back</string>
+    <string name="cd_home">Home</string>
+    <string name="cd_volume_down">Volume down</string>
+    <string name="cd_volume_up">Volume up</string>
+    <string name="cd_mute">Mute</string>
+    <string name="cd_power">Power</string>
+    <string name="cd_play">Play</string>
+    <string name="cd_pause">Pause</string>
     <string name="cd_back10">Back 10 s</string>
     <string name="cd_forward10">Forward 10 s</string>
     <string name="cd_prev">Previous</string>

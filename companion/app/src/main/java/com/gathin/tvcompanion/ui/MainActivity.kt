@@ -4,26 +4,42 @@ import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.gathin.tvcompanion.CompanionApp
 import com.gathin.tvcompanion.R
 import com.gathin.tvcompanion.service.TvLinkService
+import com.gathin.tvcompanion.tv.TvLink
 import com.gathin.tvcompanion.tv.WifiWatch
 
-/** The app's only activity: the setup until both pairings are done, then the app itself. */
+/**
+ * The app's only activity: the setup until both pairings are done, then the tabs. A TV that no
+ * longer knows this phone sends it back to the code step, and from there straight to the tabs.
+ */
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,16 +51,18 @@ class MainActivity : ComponentActivity() {
         setContent {
             CompanionTheme {
                 var setUp by remember { mutableStateOf(link.store.isSetUp) }
-                if (!setUp) {
-                    SetupScreen(link, SetupStep.FIND, onDone = { setUp = true })
-                } else {
-                    // The remote screen and its tabs take this place.
-                    Box(
-                        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(stringResource(R.string.app_name))
+                var pairingAgain by rememberSaveable { mutableStateOf(false) }
+                when {
+                    !setUp -> SetupScreen(link, SetupStep.FIND, onDone = { setUp = true })
+                    pairingAgain -> {
+                        BackHandler { pairingAgain = false }
+                        SetupScreen(link, SetupStep.CODE, onDone = {
+                            pairingAgain = false
+                            // The Remote client stopped at the refusal; the service connects it again.
+                            TvLinkService.start(this@MainActivity, "paired")
+                        })
                     }
+                    else -> Tabs(link, onPair = { pairingAgain = true })
                 }
             }
         }
@@ -54,5 +72,38 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // The link service holds the link; coming to the front brings it up, wherever the phone is.
         if (CompanionApp.link.store.isSetUp) TvLinkService.start(this, "app")
+    }
+}
+
+/** The app's tabs, in the bottom bar's order. */
+private enum class Tab(@StringRes val label: Int, @DrawableRes val icon: Int) {
+    REMOTE(R.string.tab_remote, R.drawable.ic_tab_remote),
+}
+
+@Composable
+private fun Tabs(link: TvLink, onPair: () -> Unit) {
+    var tab by rememberSaveable { mutableStateOf(Tab.REMOTE) }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            NavigationBar {
+                for (t in Tab.entries) {
+                    NavigationBarItem(
+                        selected = t == tab,
+                        onClick = { tab = t },
+                        icon = { Icon(painterResource(t.icon), contentDescription = null) },
+                        label = { Text(stringResource(t.label)) },
+                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.outline),
+                    )
+                }
+            }
+        },
+    ) { inner ->
+        // The keyboard covers the bottom bar; only what it covers beyond that pushes the tab up.
+        Box(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
+            when (tab) {
+                Tab.REMOTE -> RemoteScreen(link, onPair)
+            }
+        }
     }
 }

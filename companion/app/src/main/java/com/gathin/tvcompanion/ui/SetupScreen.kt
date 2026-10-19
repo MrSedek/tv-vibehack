@@ -80,7 +80,8 @@ enum class SetupStep { FIND, CODE, BRIDGE, BACKGROUND }
 
 /**
  * Setting up from [start]: [SetupStep.FIND] for a new phone, [SetupStep.CODE] to pair again with the
- * TV already in the store. [onDone] when every step is through.
+ * TV already in the store. [onDone] when every step is through; from [SetupStep.CODE], once the TV
+ * has taken the code.
  */
 @Composable
 fun SetupScreen(link: TvLink, start: SetupStep, onDone: () -> Unit) {
@@ -118,7 +119,8 @@ fun SetupScreen(link: TvLink, start: SetupStep, onDone: () -> Unit) {
                         link.store.host = tv
                         if (name != null) link.store.tvName = name
                         link.store.remotePaired = true
-                        step = SetupStep.BRIDGE
+                        // Pairing again keeps the bridge's token: the bridge and background steps are done.
+                        if (start == SetupStep.CODE) onDone() else step = SetupStep.BRIDGE
                     },
                 )
                 SetupStep.BRIDGE -> BridgeStep(link) { step = SetupStep.BACKGROUND }

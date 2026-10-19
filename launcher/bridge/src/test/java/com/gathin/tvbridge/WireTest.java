@@ -3,6 +3,7 @@ package com.gathin.tvbridge;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.json.JSONObject;
 import org.junit.Test;
@@ -61,6 +62,25 @@ public class WireTest {
     @Test(expected = Wire.BadRequest.class)
     public void artNeedsAnId() throws Exception {
         Wire.parse("{\"t\":\"get\",\"what\":\"art\"}");
+    }
+
+    @Test
+    public void parsesTvOn() throws Exception {
+        Wire.Incoming m = Wire.parse("{\"t\":\"tv\",\"on\":true}");
+        assertEquals("tv", m.type);
+        assertTrue(m.on);
+    }
+
+    @Test(expected = Wire.BadRequest.class)
+    public void tvNeedsABoolean() throws Exception {
+        Wire.parse("{\"t\":\"tv\",\"on\":\"yes\"}");
+    }
+
+    @Test
+    public void tvSaysWhetherTheTvIsOn() throws Exception {
+        JSONObject o = new JSONObject(Wire.tv(false));
+        assertEquals("tv", o.getString("t"));
+        assertFalse(o.getBoolean("on"));
     }
 
     @Test

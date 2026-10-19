@@ -15,6 +15,9 @@ import android.content.Intent;
  *   # phone companion: forget one paired phone (or all of them), switch the server off or on
  *   am broadcast -n com.gathin.tvbridge/.ConfigReceiver -a com.gathin.tvbridge.CONFIGURE --es forget &lt;phone id&gt;|all
  *   am broadcast -n com.gathin.tvbridge/.ConfigReceiver -a com.gathin.tvbridge.CONFIGURE --ez companion false|true
+ *
+ *   # let the stick sleep in standby (off the network) even with phones paired, or keep it awake again
+ *   am broadcast -n com.gathin.tvbridge/.ConfigReceiver -a com.gathin.tvbridge.CONFIGURE --ez keep_awake false|true
  * </pre>
  */
 public class ConfigReceiver extends BroadcastReceiver {
@@ -43,6 +46,11 @@ public class ConfigReceiver extends BroadcastReceiver {
                 NowSource now = MediaWatchService.nowSource();
                 if (!on) CompanionServer.stop();
                 else if (now != null) CompanionServer.start(context, now);
+            }
+            if (intent.hasExtra("keep_awake")) {
+                CompanionServer.setKeepAwake(context, intent.getBooleanExtra("keep_awake", true));
+                CompanionServer server = CompanionServer.running();
+                if (server != null) server.updateAwake();
             }
         } else if (ACTION_SYNC.equals(intent.getAction())) {
             JellyfinSync.get(context).syncSoon(0);

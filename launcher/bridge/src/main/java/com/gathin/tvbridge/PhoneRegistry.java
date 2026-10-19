@@ -97,6 +97,15 @@ final class PhoneRegistry {
         return known;
     }
 
+    /** How many phones are paired. */
+    synchronized int count() {
+        int phones = 0;
+        for (String key : store.keys()) {
+            if (key.startsWith(TOKEN)) phones++;
+        }
+        return phones;
+    }
+
     /** Forgets every phone; returns how many there were. */
     synchronized int forgetAll() {
         int phones = 0;

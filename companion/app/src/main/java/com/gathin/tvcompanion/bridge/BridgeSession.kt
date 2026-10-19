@@ -33,6 +33,8 @@ class BridgeSession(private val creds: Credentials, private val host: Host, priv
         fun shelf(items: List<ShelfItem>)
         fun apps(items: List<AppItem>)
         fun art(id: String, jpeg: ByteArray)
+        /** Whether the TV is on, as the bridge can tell. */
+        fun tv(on: Boolean)
     }
 
     private var started = false
@@ -67,6 +69,7 @@ class BridgeSession(private val creds: Credentials, private val host: Host, priv
             is FromBridge.Shelf -> host.shelf(m.items)
             is FromBridge.Apps -> host.apps(m.items)
             is FromBridge.Art -> host.art(m.id, m.jpeg)
+            is FromBridge.Tv -> host.tv(m.on)
             is FromBridge.Err -> refused(m.code)
             FromBridge.Pong, null -> Unit
         }

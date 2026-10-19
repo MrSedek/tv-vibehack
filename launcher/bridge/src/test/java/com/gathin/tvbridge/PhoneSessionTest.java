@@ -23,6 +23,7 @@ public class PhoneSessionTest {
         boolean controls = true;
         String lastAction;
         long lastMs;
+        boolean tvOn = true;
 
         public NowState now() {
             return now;
@@ -48,6 +49,14 @@ public class PhoneSessionTest {
             lastAction = a;
             lastMs = ms;
             return controls;
+        }
+
+        public boolean tvOn() {
+            return tvOn;
+        }
+
+        public void tvOn(boolean on) {
+            tvOn = on;
         }
     }
 
@@ -93,7 +102,7 @@ public class PhoneSessionTest {
     public void completingPairingSendsTokenThenWelcomeNowShelf() throws Exception {
         session.onLine(HELLO + "}");
         session.completePairing();
-        assertEquals(Arrays.asList("pair", "paired", "welcome", "now", "shelf"), types());
+        assertEquals(Arrays.asList("pair", "paired", "welcome", "now", "shelf", "tv"), types());
         assertTrue(registry.check("p1", new JSONObject(out.get(1)).getString("token")));
         assertTrue(session.isAuthed());
     }
@@ -111,7 +120,7 @@ public class PhoneSessionTest {
     public void helloWithValidTokenIsWelcomed() throws Exception {
         String token = registry.issueToken("p1", "Galaxy");
         session.onLine(HELLO + ",\"token\":\"" + token + "\"}");
-        assertEquals(Arrays.asList("welcome", "now", "shelf"), types());
+        assertEquals(Arrays.asList("welcome", "now", "shelf", "tv"), types());
         assertEquals("p1", session.phoneId());
     }
 
@@ -167,6 +176,41 @@ public class PhoneSessionTest {
         assertEquals("AQID", last().getString("data"));
         session.onLine("{\"t\":\"get\",\"what\":\"art\",\"id\":\"ffffffffffffffff\"}");
         assertEquals("bad_request", last().getString("code"));
+    }
+
+    @Test
+    public void welcomeSaysWhetherTheTvIsOn() throws Exception {
+        host.tvOn = false;
+        String token = registry.issueToken("p1", "Galaxy");
+        session.onLine(HELLO + ",\"token\":\"" + token + "\"}");
+        assertEquals("tv", last().getString("t"));
+        assertFalse(last().getBoolean("on"));
+    }
+
+    @Test
+    public void aPhoneThatTurnedTheTvOnSaysSo() throws Exception {
+        host.tvOn = false;
+        authed();
+        session.onLine("{\"t\":\"tv\",\"on\":true}");
+        assertTrue(host.tvOn);
+        assertTrue(out.isEmpty());
+    }
+
+    @Test
+    public void tvBeforeHelloIsRefused() throws Exception {
+        session.onLine("{\"t\":\"tv\",\"on\":true}");
+        assertEquals("unauthorized", last().getString("code"));
+        assertTrue(host.tvOn);
+    }
+
+    @Test
+    public void pushTvGoesOnlyToAPhoneLetIn() throws Exception {
+        session.pushTv(false);
+        assertTrue(out.isEmpty());
+        authed();
+        session.pushTv(false);
+        assertEquals("tv", last().getString("t"));
+        assertFalse(last().getBoolean("on"));
     }
 
     @Test

@@ -74,6 +74,13 @@ class BridgeClient(
     /** The TV's apps, once a [requestApps] has been answered. */
     val apps: StateFlow<List<AppItem>> = _apps.asStateFlow()
 
+    private val _tvOn = MutableStateFlow<Boolean?>(null)
+    /**
+     * Whether the TV is on, as the bridge said last on this connection; null until it has, which a
+     * bridge from before it kept its stick awake never does.
+     */
+    val tvOn: StateFlow<Boolean?> = _tvOn.asStateFlow()
+
     /**
      * When the bridge last sent a line, on [clock]. Starting sets it too, so a check with
      * [Reconnect.isAway] gives the first connection its time.
@@ -143,6 +150,12 @@ class BridgeClient(
     /** Sends a player command to the bridge; it is dropped while the phone is not [Link.HOME]. */
     fun control(c: Ctl) {
         if (send(BridgeWire.ctl(c))) Log.i(TAG, "ctl ${c.action}") else Log.i(TAG, "ctl ${c.action} dropped: not home")
+    }
+
+    /** The phone has just turned the TV on: [tvOn] says so at once, and the bridge tells the other phones. */
+    fun tvTurnedOn() {
+        _tvOn.value = true
+        send(BridgeWire.tv(true))
     }
 
     /** Asks the bridge for the TV's apps, which come in [apps]; dropped while the phone is not [Link.HOME]. */
@@ -319,6 +332,7 @@ class BridgeClient(
 
         override fun welcomed() {
             home = true
+            _tvOn.value = null
             if (publish(job, Link.HOME, out)) Log.i(TAG, "bridge home")
         }
 
@@ -335,6 +349,10 @@ class BridgeClient(
         }
 
         override fun art(id: String, jpeg: ByteArray) = arts.put(id, jpeg)
+
+        override fun tv(on: Boolean) {
+            _tvOn.value = on
+        }
 
         /** Hands the bridge's lines to the session until the stream ends; a line the session chokes on is skipped. */
         fun read(input: InputStream) {

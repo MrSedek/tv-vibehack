@@ -27,6 +27,11 @@ class NotificationsTest {
         assertEquals(R.string.notif_asleep, Notifications.quietTitle(p))
     }
 
+    @Test fun homeWithTheTvOffSaysSo() {
+        assertEquals(R.string.notif_tv_off, Notifications.quietTitle(Presence.HOME, tvOff = true))
+        assertEquals(R.string.notif_asleep, Notifications.quietTitle(Presence.ASLEEP, tvOff = true))
+    }
+
     @Test fun eachPresenceHasItsTitle() {
         assertEquals(R.string.notif_link, Notifications.quietTitle(Presence.HOME))
         assertEquals(R.string.notif_searching, Notifications.quietTitle(Presence.SEARCHING))

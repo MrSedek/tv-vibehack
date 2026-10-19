@@ -79,6 +79,7 @@ final class CompanionServer {
     private final NowSource now;
     private final TvHost host;
     private final PhoneRegistry registry;
+    private final KeepAwake awake;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Set<Client> clients = new HashSet<>();
     private final AtomicInteger handshakes = new AtomicInteger();
@@ -87,6 +88,8 @@ final class CompanionServer {
     private NsdManager.RegistrationListener nsdListener;
     private final ContentObserver shelfObserver;
     // Touched on the main thread only.
+    /** When KeepAwake last woke the stick, elapsedRealtime. */
+    private long wokeAt = -KeepAwake.RESUME_WINDOW_MS;
     private NowState lastSent;
     private long lastSentAt;
     private boolean nowPending;
@@ -115,6 +118,15 @@ final class CompanionServer {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("enabled", on).apply();
     }
 
+    /** Whether the stick stays awake in standby for the paired phones; see {@link KeepAwake}. */
+    static boolean keepAwake(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("keep_awake", true);
+    }
+
+    static void setKeepAwake(Context ctx, boolean on) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("keep_awake", on).apply();
+    }
+
     /** Forgets a phone (or "all") while the server isn't running. */
     static void forgetStored(Context ctx, String phoneIdOrAll) {
         PhoneRegistry r = new PhoneRegistry(prefsStore(ctx), new SecureRandom(), SystemClock::elapsedRealtime);
@@ -125,8 +137,9 @@ final class CompanionServer {
     private CompanionServer(Context ctx, NowSource now) {
         this.ctx = ctx;
         this.now = now;
-        this.host = new TvHost(ctx, now, now.art());
+        this.host = new TvHost(ctx, now, now.art(), this::pushTv);
         this.registry = new PhoneRegistry(prefsStore(ctx), new SecureRandom(), SystemClock::elapsedRealtime);
+        this.awake = new KeepAwake(ctx, this::wokeUp);
         this.shelfObserver = new ContentObserver(main) {
             @Override
             public void onChange(boolean selfChange) {
@@ -142,6 +155,7 @@ final class CompanionServer {
         Object owner = registry.takeNonce(nonce);
         if (owner instanceof PhoneSession) {
             ((PhoneSession) owner).completePairing();
+            updateAwake();
         } else {
             Log.i(TAG, "companion: unknown or expired pairing link");
         }
@@ -156,6 +170,14 @@ final class CompanionServer {
             if (all || phoneIdOrAll.equals(c.session.phoneId())) c.close("forgotten");
         }
         Log.i(TAG, "companion: forgot " + phoneIdOrAll);
+        updateAwake();
+    }
+
+    /** Holds or lets go of the stick's wake lock after a pairing, a forget or a change of the setting. */
+    void updateAwake() {
+        synchronized (this) {
+            if (running) awake.update(keepAwake(ctx), registry.count());
+        }
     }
 
     /** A session changed; sends "now" to the phones, at most four times a second. Main thread. */
@@ -173,6 +195,24 @@ final class CompanionServer {
         lastSent = s;
         lastSentAt = t;
         for (Client c : clients()) c.session.pushNow(s);
+        if (!"playing".equals(s.state)) return;
+        if (!host.tvOn() && KeepAwake.resumedByWakeUp(wokeAt, t)) {
+            host.control("pause", 0);
+            Log.i(TAG, "companion: paused " + s.app + ", which started again with the TV off");
+        } else {
+            host.tvOn(true);
+        }
+    }
+
+    /** KeepAwake has woken the stick back up: the TV went off. Main thread. */
+    private void wokeUp() {
+        wokeAt = SystemClock.elapsedRealtime();
+        host.tvOn(false);
+    }
+
+    private void pushTv(boolean on) {
+        Log.i(TAG, "companion: TV " + (on ? "on" : "off"));
+        for (Client c : clients()) c.session.pushTv(on);
     }
 
     private void pushShelf() {
@@ -201,6 +241,7 @@ final class CompanionServer {
             advertise();
             ctx.getContentResolver().registerContentObserver(HistoryProvider.ITEMS, false, shelfObserver);
             Log.i(TAG, "companion: listening on " + PORT);
+            updateAwake();
         } catch (Exception e) {
             Log.w(TAG, "companion: could not start the server", e);
             synchronized (CompanionServer.class) {
@@ -272,6 +313,7 @@ final class CompanionServer {
         synchronized (this) {
             running = false;
             closeQuietly(server);
+            awake.release();
         }
         for (Client c : clients()) c.close("server stopped");
         ctx.getContentResolver().unregisterContentObserver(shelfObserver);

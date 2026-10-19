@@ -11,7 +11,7 @@ class BridgeSessionTest {
     private class Host : BridgeSession.Host {
         val sent = mutableListOf<String>(); val links = mutableListOf<String>(); var linkOk = true
         var token: String? = null; var tokenForgotten = false; var hungUp: String? = null
-        var welcomed = false; var now: NowInfo? = null
+        var welcomed = false; var now: NowInfo? = null; var tvOn: Boolean? = null
         override fun send(line: String) { sent += line }
         override fun openLink(uri: String) = linkOk.also { links += uri }
         override fun paired(token: String) { this.token = token }
@@ -22,6 +22,7 @@ class BridgeSessionTest {
         override fun shelf(items: List<ShelfItem>) {}
         override fun apps(items: List<AppItem>) {}
         override fun art(id: String, jpeg: ByteArray) {}
+        override fun tv(on: Boolean) { tvOn = on }
     }
     private val nonce = "0123456789abcdef0123456789abcdef"
     private var clock = 0L
@@ -56,6 +57,7 @@ class BridgeSessionTest {
         session("ab").onLine("""{"t":"err","code":"unauthorized"}""")
         assertTrue(host.tokenForgotten); assertEquals("unauthorized", host.hungUp)
     }
+    @Test fun tvReachesTheHost() { session("ab").onLine("""{"t":"tv","on":false}"""); assertEquals(false, host.tvOn) }
     @Test fun busyBridgeHangsUp() { session("ab").onLine("""{"t":"err","code":"busy"}"""); assertEquals("busy", host.hungUp) }
     @Test fun noSessionTurnsTheCardIdle() {
         session("ab").onLine("""{"t":"err","code":"no_session"}""")

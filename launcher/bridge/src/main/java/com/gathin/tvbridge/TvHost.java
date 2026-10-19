@@ -17,6 +17,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /** What the phones get from the TV: the shown session, the shelf, the apps and their artwork. */
 final class TvHost implements PhoneSession.Host {
@@ -26,11 +28,16 @@ final class TvHost implements PhoneSession.Host {
     private final ArtCache art;
     /** Artwork already encoded, by its source (shelf file and its date, package and its update time). */
     private final Map<String, String> artIds = new HashMap<>();
+    /** See {@link #tvOn()}. */
+    private final AtomicBoolean tvOn = new AtomicBoolean(true);
+    private final Consumer<Boolean> tvChanged;
 
-    TvHost(Context ctx, NowSource now, ArtCache art) {
+    /** {@code tvChanged} hears every change of {@link #tvOn()}, on the thread that made it. */
+    TvHost(Context ctx, NowSource now, ArtCache art, Consumer<Boolean> tvChanged) {
         this.ctx = ctx;
         this.now = now;
         this.art = art;
+        this.tvChanged = tvChanged;
     }
 
     @Override
@@ -133,6 +140,21 @@ final class TvHost implements PhoneSession.Host {
                 return false;
         }
         return true;
+    }
+
+    /**
+     * Whether the TV is on, as far as the bridge can tell: off once {@link KeepAwake} has woken the
+     * stick back up after the TV turned off (the stick can't ask the TV), on again when something
+     * plays or a phone has turned it on. A TV turned on with its own remote counts as off until then.
+     */
+    @Override
+    public boolean tvOn() {
+        return tvOn.get();
+    }
+
+    @Override
+    public void tvOn(boolean on) {
+        if (tvOn.getAndSet(on) != on) tvChanged.accept(on);
     }
 
     private interface Jpeg {

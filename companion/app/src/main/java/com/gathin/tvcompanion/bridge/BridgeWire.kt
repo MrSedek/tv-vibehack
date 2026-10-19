@@ -54,6 +54,8 @@ sealed interface FromBridge {
 
     data class Shelf(val items: List<ShelfItem>) : FromBridge
     data class Apps(val items: List<AppItem>) : FromBridge
+    /** Whether the TV is on, as far as the bridge can tell; it says once the phone is in and on every change. */
+    data class Tv(val on: Boolean) : FromBridge
     data object Pong : FromBridge
     data class Err(val code: String) : FromBridge
 }
@@ -94,6 +96,9 @@ object BridgeWire {
 
     fun ping(): String = message("ping").toString()
 
+    /** Tells the bridge this phone has just turned the TV on. */
+    fun tv(on: Boolean): String = message("tv").put("on", on).toString()
+
     private fun message(type: String) = JSONObject().put("t", type)
 
     // ---- TV to phone -----------------------------------------------------------------------------
@@ -111,6 +116,7 @@ object BridgeWire {
             "art" -> art(o)
             "shelf" -> FromBridge.Shelf(objects(o.optJSONArray("items")).mapNotNull(::shelfItem))
             "apps" -> FromBridge.Apps(objects(o.optJSONArray("items")).mapNotNull(::appItem))
+            "tv" -> (o.opt("on") as? Boolean)?.let { FromBridge.Tv(it) }
             else -> null
         }
     } catch (e: JSONException) {

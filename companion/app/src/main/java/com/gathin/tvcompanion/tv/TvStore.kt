@@ -71,6 +71,11 @@ class TvStore(ctx: Context) {
         get() = prefs.getBoolean(SETUP_FINISHED, false)
         set(value) = prefs.edit { putBoolean(SETUP_FINISHED, value) }
 
+    /** The "TV" tile is in quick settings; the remote stops offering to add it. */
+    var tileAdded: Boolean
+        get() = prefs.getBoolean(TILE_ADDED, false)
+        set(value) = prefs.edit { putBoolean(TILE_ADDED, value) }
+
     /**
      * What the home Wi-Fi looked like when the bridge last let the phone in over it, so that it is
      * known again after a reconnect or a restart; see [TvLink.isHomeWifi].
@@ -87,6 +92,7 @@ class TvStore(ctx: Context) {
         const val BRIDGE_TOKEN = "bridge_token"
         const val BRIDGE_FINGERPRINT = "bridge_fingerprint"
         const val SETUP_FINISHED = "setup_finished"
+        const val TILE_ADDED = "tile_added"
         const val HOME_WIFI = "home_wifi"
     }
 }

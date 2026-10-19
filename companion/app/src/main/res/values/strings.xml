@@ -23,6 +23,13 @@
     <string name="notif_link">TV connected</string>
     <string name="notif_searching">Looking for the TV…</string>
     <string name="notif_asleep">TV is asleep</string>
+    <string name="notif_tv_off">TV is off</string>
+    <string name="notif_turn_on">Turn on</string>
+    <string name="tile_label">TV</string>
+    <string name="tile_on">On</string>
+    <string name="tile_off">Off</string>
+    <string name="tile_unavailable">Not connected</string>
+    <string name="remote_add_tile">Add the TV tile to quick settings</string>
 
     <string name="tab_remote">Remote</string>
     <string name="tab_apps">Apps</string>

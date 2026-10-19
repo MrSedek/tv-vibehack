@@ -25,6 +25,12 @@ class BridgeWireTest {
         val o = JSONObject(BridgeWire.get("art", "0123456789abcdef"))
         assertEquals("get", o.getString("t")); assertEquals("art", o.getString("what")); assertEquals("0123456789abcdef", o.getString("id"))
     }
+    @Test fun tvSaysTheTvIsOn() {
+        val o = JSONObject(BridgeWire.tv(true))
+        assertEquals("tv", o.getString("t")); assertEquals(true, o.getBoolean("on"))
+    }
+    @Test fun parsesTvOff() = assertEquals(FromBridge.Tv(false), BridgeWire.parse("""{"t":"tv","on":false}"""))
+    @Test fun tvWithoutABooleanIsDropped() = assertNull(BridgeWire.parse("""{"t":"tv","on":"no"}"""))
     @Test fun linesStaySingleLine() = assertFalse(BridgeWire.hello("p-1", "Galaxy\n\"S26\"", null).contains('\n'))
     @Test fun parsesNowPlaying() {
         val m = BridgeWire.parse("""{"t":"now","state":"playing","app":"org.smarttube.beta","label":"SmartTube","title":"Big Buck Bunny","pos":10000,"dur":600000,"speed":1.0,"art":"0123456789abcdef","can":["pause","seek"]}""")

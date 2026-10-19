@@ -100,6 +100,18 @@ public class PhoneRegistryTest {
     }
 
     @Test
+    public void countsPairedPhonesNotPendingOnes() {
+        assertEquals(0, reg.count());
+        reg.newNonce("waiting");
+        reg.issueToken("a", "A");
+        reg.issueToken("a", "A again");
+        reg.issueToken("b", "B");
+        assertEquals(2, reg.count());
+        reg.forget("a");
+        assertEquals(1, reg.count());
+    }
+
+    @Test
     public void survivesARestart() {
         String t = reg.issueToken("p1", "Galaxy");
         assertTrue(new PhoneRegistry(store, new SecureRandom(), () -> now).check("p1", t));

@@ -24,6 +24,12 @@ final class PhoneSession {
 
         /** Sends a transport command to the shown session; false when there is none. */
         boolean control(String action, long ms);
+
+        /** Whether the TV is on, as far as the bridge knows. */
+        boolean tvOn();
+
+        /** A phone turned the TV on (or says it is off). */
+        void tvOn(boolean on);
     }
 
     private final PhoneRegistry registry;
@@ -64,6 +70,8 @@ final class PhoneSession {
                     refuse();
                 } else if ("ctl".equals(m.type)) {
                     out.accept(host.control(m.action, m.ms) ? now(host.now()) : Wire.err("no_session"));
+                } else if ("tv".equals(m.type)) {
+                    host.tvOn(m.on);
                 } else {
                     get(m);
                 }
@@ -97,6 +105,10 @@ final class PhoneSession {
 
     void pushShelf(List<Wire.ShelfItem> items) {
         if (authed && !closed) out.accept(Wire.shelf(items));
+    }
+
+    void pushTv(boolean on) {
+        if (authed && !closed) out.accept(Wire.tv(on));
     }
 
     private void hello(Wire.Incoming m) {
@@ -135,6 +147,7 @@ final class PhoneSession {
         out.accept(Wire.welcome());
         out.accept(now(host.now()));
         out.accept(Wire.shelf(host.shelf()));
+        out.accept(Wire.tv(host.tvOn()));
     }
 
     private void refuse() {

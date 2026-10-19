@@ -30,6 +30,7 @@ import com.gathin.tvcompanion.player.PlayerMapping
 import com.gathin.tvcompanion.player.SlotButton
 import com.gathin.tvcompanion.player.TvPlayer
 import com.gathin.tvcompanion.tv.Presence
+import com.gathin.tvcompanion.tv.TvPower
 import com.gathin.tvcompanion.tv.presence
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -144,6 +145,7 @@ class TvLinkService : Service() {
     private fun watch() {
         scope.launch { link.mirror.collect(::show) }
         scope.launch { link.remote.volumeReports.collect { player.volumeChanged() } }
+        scope.launch { link.power.collect { post() } }
         scope.launch {
             val ticks = flow {
                 while (true) {
@@ -229,10 +231,11 @@ class TvLinkService : Service() {
     private fun post(force: Boolean = false): Boolean {
         if (stopping) return true
         val m = mirror
-        val look: Any = if (m.playback == Playback.IDLE) quietText() else listOf(m.title, m.subtitle, artBitmap)
+        val tvOff = shown == Presence.HOME && link.power.value == TvPower.OFF
+        val look: Any = if (m.playback == Playback.IDLE) quietText(tvOff) else listOf(m.title, m.subtitle, artBitmap)
         if (!force && look == posted) return true
         val notification: Notification = if (m.playback == Playback.IDLE) {
-            notifications.quiet(getString(quietText()), link.store.tvName)
+            notifications.quiet(getString(quietText(tvOff)), link.store.tvName, withTurnOn = tvOff)
         } else {
             notifications.media(session, m, artBitmap)
         }
@@ -248,7 +251,7 @@ class TvLinkService : Service() {
         }
     }
 
-    private fun quietText(): Int = Notifications.quietTitle(shown)
+    private fun quietText(tvOff: Boolean): Int = Notifications.quietTitle(shown, tvOff)
 
     private fun stop(why: String) {
         if (stopping) return

@@ -23,6 +23,13 @@
     <string name="notif_link">ТВ на связи</string>
     <string name="notif_searching">Ищу ТВ…</string>
     <string name="notif_asleep">ТВ спит</string>
+    <string name="notif_tv_off">ТВ выключен</string>
+    <string name="notif_turn_on">Включить</string>
+    <string name="tile_label">ТВ</string>
+    <string name="tile_on">Включён</string>
+    <string name="tile_off">Выключен</string>
+    <string name="tile_unavailable">Нет связи</string>
+    <string name="remote_add_tile">Добавить плитку «ТВ» в шторку</string>
 
     <string name="tab_remote">Пульт</string>
     <string name="tab_apps">Приложения</string>

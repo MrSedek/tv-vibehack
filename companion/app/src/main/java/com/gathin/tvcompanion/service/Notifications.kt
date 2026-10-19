@@ -48,12 +48,19 @@ class Notifications(private val ctx: Context) {
         ))
     }
 
+    /** The quiet notification's "Turn on" button; see [PowerReceiver]. */
+    private val turnOn: PendingIntent = PendingIntent.getBroadcast(
+        ctx, 0,
+        Intent(ctx, PowerReceiver::class.java).setAction(PowerReceiver.TURN_ON),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
+
     /** Whether the system shows what is posted: the user has allowed notifications. */
     val allowed: Boolean
         get() = ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    /** What the link is doing ([title], one of [quietTitle]'s), under the TV's name. */
-    fun quiet(title: String, tvName: String?): Notification = NotificationCompat.Builder(ctx, LINK)
+    /** What the link is doing ([title], one of [quietTitle]'s), under the TV's name; [withTurnOn] adds "Turn on". */
+    fun quiet(title: String, tvName: String?, withTurnOn: Boolean = false): Notification = NotificationCompat.Builder(ctx, LINK)
         .setSmallIcon(R.drawable.ic_notification)
         .setContentTitle(title)
         .setContentText(tvName)
@@ -61,6 +68,7 @@ class Notifications(private val ctx: Context) {
         .setCategory(NotificationCompat.CATEGORY_SERVICE)
         .setOngoing(true)
         .setSilent(true)
+        .apply { if (withTurnOn) addAction(R.drawable.ic_key_power, ctx.getString(R.string.notif_turn_on), turnOn) }
         .build()
 
     /** What the TV plays, as [session] has it; [art] is the cover. */
@@ -83,10 +91,13 @@ class Notifications(private val ctx: Context) {
         const val LINK = "link"
         const val PLAYING = "playing"
 
-        /** The quiet notification's title while the TV is [p] to the phone: connected, looking, asleep, refused. */
+        /**
+         * The quiet notification's title while the TV is [p] to the phone: connected (with the TV
+         * off, [tvOff]), looking, asleep, refused.
+         */
         @StringRes
-        fun quietTitle(p: Presence): Int = when (p) {
-            Presence.HOME -> R.string.notif_link
+        fun quietTitle(p: Presence, tvOff: Boolean = false): Int = when (p) {
+            Presence.HOME -> if (tvOff) R.string.notif_tv_off else R.string.notif_link
             Presence.ASLEEP -> R.string.notif_asleep
             Presence.CERT_CHANGED -> R.string.setup_cert_changed
             Presence.SEARCHING, Presence.AWAY -> R.string.notif_searching

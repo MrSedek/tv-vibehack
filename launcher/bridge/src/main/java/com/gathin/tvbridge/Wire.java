@@ -36,6 +36,7 @@ final class Wire {
         String type, id, name, token, action, what, artId;
         int version;
         long ms;
+        boolean on;
     }
 
     static final class BadRequest extends Exception {
@@ -101,6 +102,10 @@ final class Wire {
                     if (!m.artId.matches("[0-9a-f]{16}")) throw new BadRequest("bad art id");
                 }
                 break;
+            case "tv":
+                if (!(o.opt("on") instanceof Boolean)) throw new BadRequest("no on");
+                m.on = (Boolean) o.opt("on");
+                break;
             case "ping":
                 break;
             default:
@@ -160,6 +165,11 @@ final class Wire {
         put(o, "art", s.art);
         put(o, "can", new JSONArray(s.can));
         return o.toString();
+    }
+
+    /** Whether the TV is on, as far as the bridge knows; see {@link TvHost#tvOn()}. */
+    static String tv(boolean on) {
+        return put(message("tv"), "on", on).toString();
     }
 
     static String art(String id, byte[] jpeg) {

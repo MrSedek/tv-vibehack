@@ -1,5 +1,9 @@
 package com.gathin.tvcompanion.ui
 
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.drawable.Icon
 import android.os.SystemClock
 import android.util.Log
 import android.view.HapticFeedbackConstants
@@ -31,6 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +49,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -55,7 +61,10 @@ import com.gathin.tvcompanion.remote.RemoteClient
 import com.gathin.tvcompanion.remote.TextSync
 import com.gathin.tvcompanion.remote.proto.RemoteDirection
 import com.gathin.tvcompanion.remote.proto.RemoteKeyCode
+import com.gathin.tvcompanion.service.TvTileService
 import com.gathin.tvcompanion.tv.TvLink
+import com.gathin.tvcompanion.tv.TvPower
+import com.gathin.tvcompanion.tv.TvStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 
@@ -68,8 +77,8 @@ import kotlinx.coroutines.flow.conflate
 fun RemoteScreen(link: TvLink, onPair: () -> Unit) {
     val state by link.remote.state.collectAsStateWithLifecycle()
     val ready = state is RemoteClient.State.Ready
-    // Connected with the screen off; a TV in standby is off the network and can't be reached at all.
-    val screenOff = (state as? RemoteClient.State.Ready)?.isOn == false
+    // The TV is off with its stick still up (the bridge keeps it awake); a stick in standby can't be reached at all.
+    val tvOff = link.power.collectAsStateWithLifecycle().value == TvPower.OFF
     val press: KeyPress = remember(link) { { key, direction, touchedAt -> pressKey(link, key, direction, touchedAt) } }
     var typing by remember { mutableStateOf(false) }
 
@@ -86,8 +95,8 @@ fun RemoteScreen(link: TvLink, onPair: () -> Unit) {
             is RemoteClient.State.Ready -> Unit
         }
         TouchpadArea(enabled = ready, onKey = press, modifier = Modifier.fillMaxWidth().weight(1f))
-        if (screenOff) PowerOnButton(press)
-        KeyRow(enabled = ready, withPower = !screenOff, press = press)
+        if (tvOff) PowerOnButton { link.turnTvOn() }
+        KeyRow(enabled = ready, withPower = !tvOff, press = press)
         if (typing) {
             KeyboardField(link, onClose = { typing = false })
         } else {
@@ -97,6 +106,32 @@ fun RemoteScreen(link: TvLink, onPair: () -> Unit) {
                 Text(stringResource(R.string.remote_keyboard))
             }
         }
+        AddTileButton(link.store)
+    }
+}
+
+/** Offers the "TV" tile for quick settings through the system's own prompt, until it is there. */
+@Composable
+private fun AddTileButton(store: TvStore) {
+    val ctx = LocalContext.current
+    var added by remember { mutableStateOf(store.tileAdded) }
+    if (added) return
+    TextButton(onClick = { askForTile(ctx) { added = true; store.tileAdded = true } }, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.remote_add_tile))
+    }
+}
+
+private fun askForTile(ctx: Context, onAdded: () -> Unit) {
+    ctx.getSystemService(StatusBarManager::class.java).requestAddTileService(
+        ComponentName(ctx, TvTileService::class.java),
+        ctx.getString(R.string.tile_label),
+        Icon.createWithResource(ctx, R.drawable.ic_key_power),
+        ctx.mainExecutor,
+    ) { result ->
+        Log.i(TAG, "add tile: $result")
+        if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ||
+            result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED
+        ) onAdded()
     }
 }
 
@@ -140,17 +175,16 @@ private fun KeyButton(@DrawableRes icon: Int, @StringRes description: Int, enabl
     }
 }
 
-/** The power key, large: the TV is connected with its screen off. */
+/** Turns the TV on, large: the TV is off with its stick still up. */
 @Composable
-private fun PowerOnButton(press: KeyPress) {
+private fun PowerOnButton(onPress: () -> Unit) {
     val view = LocalView.current
-    val lift = remember { Lift() }
     Button(
         onClick = {
-            press(RemoteKeyCode.KEYCODE_POWER, RemoteDirection.SHORT, lift.touchedAt())
+            onPress()
             view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         },
-        modifier = Modifier.fillMaxWidth().height(64.dp).recordLift(lift),
+        modifier = Modifier.fillMaxWidth().height(64.dp),
     ) {
         Icon(painterResource(R.drawable.ic_key_power), contentDescription = null)
         Spacer(Modifier.size(12.dp))

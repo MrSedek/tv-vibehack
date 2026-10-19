@@ -9,6 +9,7 @@ import com.gathin.tvcompanion.bridge.ShelfItem
 import com.gathin.tvcompanion.player.Mirror
 import com.gathin.tvcompanion.player.NowMirror
 import com.gathin.tvcompanion.remote.RemoteClient
+import com.gathin.tvcompanion.remote.proto.RemoteKeyCode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,6 +46,14 @@ class TvLink(ctx: Context) {
     val mirror: StateFlow<Mirror> = combine(bridge.link, bridge.now, bridge.shelf, openedKey) { link, now, shelf, key ->
         if (link == BridgeClient.Link.HOME) NowMirror.of(now, shelf, key) else Mirror.IDLE
     }.stateIn(scope, SharingStarted.Eagerly, Mirror.IDLE)
+
+    /**
+     * Whether the TV is on, off or out of reach of a power key ([tvPower]); what the bridge says
+     * counts only while it is in.
+     */
+    val power: StateFlow<TvPower> = combine(remote.state, bridge.link, bridge.tvOn) { state, link, on ->
+        tvPower(state, if (link == BridgeClient.Link.HOME) on else null)
+    }.stateIn(scope, SharingStarted.Eagerly, TvPower.UNAVAILABLE)
 
     /**
      * The Wi-Fi network the bridge last let the phone in over, as `Network.getNetworkHandle()`; null
@@ -123,6 +132,29 @@ class TvLink(ctx: Context) {
         if (network.networkHandle == homeNetwork) return true
         val home = store.homeWifi ?: return false
         return wifi.identityOf(network)?.let(home::sameAs) == true
+    }
+
+    /**
+     * Turns the TV on with [turnOnKey], over HDMI-CEC, and tells the bridge; false while the Remote
+     * service is not ready.
+     */
+    fun turnTvOn(): Boolean {
+        val state = remote.state.value as? RemoteClient.State.Ready ?: return false
+        if (!remote.key(turnOnKey(state))) return false
+        bridge.tvTurnedOn()
+        Log.i(TAG, "tv on")
+        return true
+    }
+
+    /**
+     * Turns the TV off with the power key: the stick goes to sleep and takes the TV with it over
+     * HDMI-CEC, then its bridge wakes it back up and says the TV is off. False while the Remote
+     * service is not ready.
+     */
+    fun turnTvOff(): Boolean {
+        val sent = remote.key(RemoteKeyCode.KEYCODE_POWER)
+        if (sent) Log.i(TAG, "tv off")
+        return sent
     }
 
     /** Launches the TV's app [pkg] through the bridge's trampoline; false while the Remote service is not ready. */

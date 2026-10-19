@@ -6,6 +6,8 @@
 
     <!-- Only to fetch the artwork URL a player reports (SmartTube: the YouTube thumbnail). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Wakes the stick back up when the TV turns off, so the paired phones can still turn the TV on. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Only apps signed with the same key (the launcher) may read the history. -->
     <permission

@@ -1,0 +1,55 @@
+package com.gathin.tvcompanion.player
+
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import com.gathin.tvcompanion.bridge.Ctl
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlayerMappingTest {
+    private fun m(p: Playback, can: Set<String> = setOf("pause", "seek"), dur: Long = 600_000) =
+        Mirror(p, "org.smarttube.beta", "Big Buck Bunny", null, null, 10_000, dur, if (p == Playback.PLAYING) 1f else 0f, can)
+
+    @Test fun playingIsReadyAndPlaying() {
+        assertEquals(Player.STATE_READY, PlayerMapping.playbackState(m(Playback.PLAYING))); assertTrue(PlayerMapping.playWhenReady(m(Playback.PLAYING)))
+    }
+    @Test fun pausedIsReadyNotPlaying() {
+        assertEquals(Player.STATE_READY, PlayerMapping.playbackState(m(Playback.PAUSED))); assertFalse(PlayerMapping.playWhenReady(m(Playback.PAUSED)))
+    }
+    @Test fun bufferingWantsToPlay() {
+        assertEquals(Player.STATE_BUFFERING, PlayerMapping.playbackState(m(Playback.BUFFERING))); assertTrue(PlayerMapping.playWhenReady(m(Playback.BUFFERING)))
+    }
+    @Test fun idleKeepsOnlyTheVolume() {
+        val c = PlayerMapping.commands(Mirror.IDLE)
+        assertEquals(Player.STATE_IDLE, PlayerMapping.playbackState(Mirror.IDLE))
+        assertFalse(Player.COMMAND_PLAY_PAUSE in c); assertTrue(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS in c)
+    }
+    @Test fun noSeekButtonsWithoutSeek() {
+        val x = m(Playback.PLAYING, setOf("pause"))
+        assertFalse(Player.COMMAND_SEEK_BACK in PlayerMapping.commands(x)); assertEquals(emptyList<SlotButton>(), PlayerMapping.buttons(x))
+    }
+    @Test fun seekGivesTenSecondButtons() {
+        val c = PlayerMapping.commands(m(Playback.PLAYING))
+        assertTrue(c.containsAll(setOf(Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD, Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)))
+        assertEquals(listOf(SlotButton.SKIP_BACK_10, SlotButton.SKIP_FORWARD_10), PlayerMapping.buttons(m(Playback.PLAYING)))
+    }
+    @Test fun nextAndPrevTakeTheSlots() = assertEquals(
+        listOf(SlotButton.PREV, SlotButton.NEXT, SlotButton.SKIP_BACK_10, SlotButton.SKIP_FORWARD_10),
+        PlayerMapping.buttons(m(Playback.PLAYING, setOf("pause", "seek", "next", "prev"))))
+    @Test fun aTenSecondButtonWithoutASlotGoesToTheMenu() {
+        assertEquals(listOf(SlotButton.PREV, SlotButton.SKIP_FORWARD_10, SlotButton.SKIP_BACK_10),
+            PlayerMapping.buttons(m(Playback.PLAYING, setOf("pause", "seek", "prev"))))
+        assertEquals(listOf(SlotButton.SKIP_BACK_10, SlotButton.NEXT, SlotButton.SKIP_FORWARD_10),
+            PlayerMapping.buttons(m(Playback.PLAYING, setOf("pause", "seek", "next"))))
+    }
+    @Test fun unknownDurationIsUnset() = assertEquals(C.TIME_UNSET, PlayerMapping.durationUs(m(Playback.PLAYING, dur = 0)))
+    @Test fun seekCommandsBecomeCtl() {
+        assertEquals(Ctl("skip", -10_000), PlayerMapping.ctl(Player.COMMAND_SEEK_BACK, 0))
+        assertEquals(Ctl("skip", 10_000), PlayerMapping.ctl(Player.COMMAND_SEEK_FORWARD, 0))
+        assertEquals(Ctl("seek", 42_000), PlayerMapping.ctl(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, 42_000))
+        assertNull(PlayerMapping.ctl(Player.COMMAND_SEEK_TO_DEFAULT_POSITION, 0))
+    }
+}

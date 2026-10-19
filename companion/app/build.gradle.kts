@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.protobuf)
 }
 
 // Same key as the launcher and the bridge; without it the release build is signed with the debug key.
@@ -49,6 +50,22 @@ android {
     }
 }
 
+// Remote v2 messages (polo.proto, remotemessage.proto from androidtvremote2), generated as Java lite classes.
+protobuf {
+    protoc {
+        artifact = libs.protobuf.protoc.get().toString()
+    }
+    generateProtoTasks {
+        all().configureEach {
+            builtins {
+                create("java") {
+                    option("lite")
+                }
+            }
+        }
+    }
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -58,6 +75,7 @@ dependencies {
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.common)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.protobuf.javalite)
 
     testImplementation(libs.junit)
     // Android's org.json is a stub in local unit tests.

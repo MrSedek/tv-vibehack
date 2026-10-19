@@ -80,11 +80,20 @@ class TvPlayer(private val link: TvLink) : SimpleBasePlayer(Looper.getMainLooper
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        link.bridge.control(Ctl(if (playWhenReady) "play" else "pause"))
+        if (mirror.keys) {
+            PlayerMapping.playPauseKey(mirror, playWhenReady)?.let(::press)
+        } else {
+            link.bridge.control(Ctl(if (playWhenReady) "play" else "pause"))
+        }
         return untilAnswered()
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        if (mirror.keys) {
+            val key = PlayerMapping.key(seekCommand) ?: return Futures.immediateVoidFuture()
+            press(key)
+            return untilAnswered()
+        }
         val ctl = PlayerMapping.ctl(seekCommand, positionMs) ?: return Futures.immediateVoidFuture()
         link.bridge.control(ctl)
         return untilAnswered()

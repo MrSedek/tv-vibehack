@@ -65,6 +65,16 @@ public class WireTest {
     }
 
     @Test
+    public void keyPlayersSayTheyTakeKeys() throws Exception {
+        NowState s = new NowState("paused", "ru.astroapps.hdrezka", "HDrezka", null, null, 0, 0, 0f, 0, null,
+                java.util.Arrays.asList("pause", "skip"), 0, true);
+        JSONObject o = new JSONObject(Wire.now(s, 0));
+        assertTrue(o.getBoolean("keys"));
+        assertEquals("skip", o.getJSONArray("can").getString(1));
+        assertFalse(new JSONObject(Wire.now(playing("Клип", 600_000), 0)).has("keys"));
+    }
+
+    @Test
     public void parsesTvOn() throws Exception {
         Wire.Incoming m = Wire.parse("{\"t\":\"tv\",\"on\":true}");
         assertEquals("tv", m.type);

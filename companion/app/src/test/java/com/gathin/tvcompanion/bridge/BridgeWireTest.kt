@@ -37,6 +37,10 @@ class BridgeWireTest {
         assertEquals(FromBridge.Now(NowInfo("playing", "org.smarttube.beta", "SmartTube", "Big Buck Bunny", null,
             10_000, 600_000, 1f, "0123456789abcdef", setOf("pause", "seek"))), m)
     }
+    @Test fun aKeyPlayerSaysSo() {
+        val m = BridgeWire.parse("""{"t":"now","state":"paused","app":"ru.astroapps.hdrezka","label":"HDrezka","pos":0,"dur":0,"speed":0,"can":["pause","skip"],"keys":true}""")
+        assertEquals(true, (m as FromBridge.Now).info.keys); assertEquals(setOf("pause", "skip"), m.info.can)
+    }
     @Test fun idleNowHasOnlyTheState() = assertEquals(FromBridge.Now(NowInfo.IDLE), BridgeWire.parse("""{"t":"now","state":"idle"}"""))
     @Test fun parsesArt() {
         val m = BridgeWire.parse("""{"t":"art","id":"0123456789abcdef","data":"/9j/"}""") as FromBridge.Art

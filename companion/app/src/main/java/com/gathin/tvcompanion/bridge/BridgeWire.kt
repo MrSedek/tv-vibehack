@@ -20,6 +20,8 @@ data class NowInfo(
     val speed: Float,
     val art: String?,
     val can: Set<String>,
+    /** A player without a media session: the phone drives it with media keys through the Remote service. */
+    val keys: Boolean = false,
 ) {
     companion object {
         val IDLE = NowInfo("idle", null, null, null, null, 0, 0, 0f, null, emptySet())
@@ -137,6 +139,7 @@ object BridgeWire {
             speed = (o.opt("speed") as? Number)?.toFloat() ?: 0f,
             art = o.str("art"),
             can = if (can == null) emptySet() else (0 until can.length()).mapNotNull { can.opt(it) as? String }.toSet(),
+            keys = o.opt("keys") == true,
         )
     }
 

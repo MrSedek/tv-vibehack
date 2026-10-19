@@ -6,6 +6,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
 import com.gathin.tvcompanion.bridge.Ctl
+import com.gathin.tvcompanion.remote.proto.RemoteKeyCode
 
 /** A button beside play/pause; [PlayerMapping.buttons] lists the back slot's first, then the forward slot's, then the menu's. */
 enum class SlotButton { SKIP_BACK_10, SKIP_FORWARD_10, PREV, NEXT }
@@ -36,6 +37,9 @@ object PlayerMapping {
         Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
     )
 
+    /** "skip": ±10 s, with no seeking to a point. */
+    private val SKIP = setOf(Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD)
+
     fun playbackState(m: Mirror): Int = when (m.playback) {
         Playback.PLAYING, Playback.PAUSED -> Player.STATE_READY
         Playback.BUFFERING -> Player.STATE_BUFFERING
@@ -50,6 +54,7 @@ object PlayerMapping {
         if (m.playback != Playback.IDLE) {
             addAll(PLAYING)
             if ("seek" in m.can) addAll(SEEK)
+            if ("skip" in m.can) addAll(SKIP)
         }
     }
 
@@ -57,11 +62,11 @@ object PlayerMapping {
     fun durationUs(m: Mirror): Long = if (m.durationMs > 0) m.durationMs * 1_000 else C.TIME_UNSET
 
     /**
-     * The back slot holds PREV, or else SKIP_BACK_10 when the player seeks; the forward slot NEXT, or
-     * else SKIP_FORWARD_10. A ±10 s button that found no slot follows them, into the overflow menu.
+     * The back slot holds PREV, or else SKIP_BACK_10 when the player seeks or skips; the forward slot
+     * NEXT, or else SKIP_FORWARD_10. A ±10 s button that found no slot follows them, into the overflow menu.
      */
     fun buttons(m: Mirror): List<SlotButton> {
-        val seek = "seek" in m.can
+        val seek = "seek" in m.can || "skip" in m.can
         val out = mutableListOf<SlotButton>()
         when {
             "prev" in m.can -> out += SlotButton.PREV
@@ -105,4 +110,15 @@ object PlayerMapping {
         Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> Ctl("seek", positionMs)
         else -> null
     }
+
+    /** The media key for a Media3 seek on a key player ([Mirror.keys]): Rewind and Fast Forward move it 10 s. */
+    fun key(seekCommand: Int): RemoteKeyCode? = when (seekCommand) {
+        Player.COMMAND_SEEK_BACK -> RemoteKeyCode.KEYCODE_MEDIA_REWIND
+        Player.COMMAND_SEEK_FORWARD -> RemoteKeyCode.KEYCODE_MEDIA_FAST_FORWARD
+        else -> null
+    }
+
+    /** Play/Pause for a key player asked to play or not ([playWhenReady]); null when it already does. */
+    fun playPauseKey(m: Mirror, playWhenReady: Boolean): RemoteKeyCode? =
+        if (playWhenReady != playWhenReady(m)) RemoteKeyCode.KEYCODE_MEDIA_PLAY_PAUSE else null
 }

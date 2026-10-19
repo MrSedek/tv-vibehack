@@ -16,6 +16,7 @@ import android.util.Log;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -41,14 +42,20 @@ final class NowSource {
     private final Listener listener;
     private final Map<MediaSession.Token, Watched> watched = new HashMap<>();
     private final Map<String, String> labels = new HashMap<>();
+    /** Art ids of the app banners shown for key players, by package. */
+    private final Map<String, String> banners = new HashMap<>();
+    private final KeyPlayers keyPlayers;
     private NowState current = NowState.IDLE;
     private MediaController currentController;
 
-    NowSource(Context ctx, Handler handler, ArtCache art, Listener listener) {
+    /** {@code keyApps}: the players without a media session that take media keys; see {@link KeyPlayers}. */
+    NowSource(Context ctx, Handler handler, ArtCache art, Set<String> keyApps, Listener listener) {
         this.ctx = ctx;
         this.handler = handler;
         this.art = art;
         this.listener = listener;
+        this.keyPlayers = new KeyPlayers(ctx, handler, keyApps, this::recompute);
+        keyPlayers.start();
     }
 
     /** The active sessions changed; called on the handler. */
@@ -67,6 +74,7 @@ final class NowSource {
     }
 
     void release() {
+        keyPlayers.stop();
         for (Watched w : watched.values()) w.controller.unregisterCallback(w);
         watched.clear();
         synchronized (this) {
@@ -96,6 +104,8 @@ final class NowSource {
             states.add(s);
             owners.put(s, w.controller);
         }
+        NowState key = keyPlayer();
+        if (key != null) states.add(key);
         NowState chosen = NowPlaying.choose(states);
         NowState before;
         synchronized (this) {
@@ -105,6 +115,20 @@ final class NowSource {
         }
         if (!chosen.sameExceptPosition(before)) Log.i(TAG, "now " + chosen.state + " " + chosen.app + " " + chosen.title);
         listener.onNowChanged();
+    }
+
+    /** What the phone shows for the key player in front: its name and banner, playing or paused, and ±10 s. */
+    private NowState keyPlayer() {
+        String state = keyPlayers.state(), pkg = keyPlayers.app();
+        if (state == null || pkg == null) return null;
+        String artId = banners.get(pkg);
+        if (artId == null && !banners.containsKey(pkg)) {
+            byte[] jpeg = bannerOf(pkg);
+            artId = jpeg != null ? art.put(jpeg) : null;
+            banners.put(pkg, artId);
+        }
+        return new NowState(state, pkg, label(pkg), null, null, 0, 0, 0f, SystemClock.elapsedRealtime(), artId,
+                Arrays.asList("pause", "skip"), keyPlayers.stateChangedAt(), true);
     }
 
     private String label(String pkg) {

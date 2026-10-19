@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -8,6 +9,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Wakes the stick back up when the TV turns off, so the paired phones can still turn the TV on. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Which app is in front, for players without a media session; given over adb (appops), see KeyPlayers. -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- Only apps signed with the same key (the launcher) may read the history. -->
     <permission

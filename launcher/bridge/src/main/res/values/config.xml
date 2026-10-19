@@ -14,6 +14,14 @@
         <item>org.jellyfin.androidtv</item>
     </string-array>
 
+    <!--
+      Players without a media session that take media keys: the phone shows them playing or paused,
+      read from the app in front and the sound, and drives them with media keys. See KeyPlayers.
+    -->
+    <string-array name="key_players">
+        <item>ru.astroapps.hdrezka</item>
+    </string-array>
+
     <!-- SmartTube builds: resumed by opening youtube.com/watch?v=<id>&t=<seconds>s in the same app. -->
     <string-array name="youtube_apps">
         <item>org.smarttube.beta</item>

@@ -164,6 +164,7 @@ final class Wire {
         put(o, "speed", Float.isFinite(s.speed) ? (double) s.speed : 0d);
         put(o, "art", s.art);
         put(o, "can", new JSONArray(s.can));
+        if (s.keys) put(o, "keys", true);
         return o.toString();
     }
 

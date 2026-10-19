@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.CommandButton
 import com.gathin.tvcompanion.bridge.Ctl
+import com.gathin.tvcompanion.remote.proto.RemoteKeyCode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -47,6 +48,24 @@ class PlayerMappingTest {
             PlayerMapping.buttons(m(Playback.PLAYING, setOf("pause", "seek", "next"))))
     }
     @Test fun unknownDurationIsUnset() = assertEquals(C.TIME_UNSET, PlayerMapping.durationUs(m(Playback.PLAYING, dur = 0)))
+    @Test fun skipGivesTenSecondButtonsWithoutASeekBar() {
+        val x = m(Playback.PLAYING, setOf("pause", "skip"), dur = 0)
+        val c = PlayerMapping.commands(x)
+        assertTrue(c.containsAll(setOf(Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_FORWARD)))
+        assertFalse(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM in c)
+        assertEquals(listOf(SlotButton.SKIP_BACK_10, SlotButton.SKIP_FORWARD_10), PlayerMapping.buttons(x))
+    }
+    // HDrezka: Play/Pause toggles, Fast Forward and Rewind move 10 s (tried on the TV 2026-10-19).
+    @Test fun keyPlayersArePressedNotSentToTheBridge() {
+        assertEquals(RemoteKeyCode.KEYCODE_MEDIA_REWIND, PlayerMapping.key(Player.COMMAND_SEEK_BACK))
+        assertEquals(RemoteKeyCode.KEYCODE_MEDIA_FAST_FORWARD, PlayerMapping.key(Player.COMMAND_SEEK_FORWARD))
+        assertNull(PlayerMapping.key(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
+    }
+    @Test fun playPauseIsPressedOnlyForAChange() {
+        assertEquals(RemoteKeyCode.KEYCODE_MEDIA_PLAY_PAUSE, PlayerMapping.playPauseKey(m(Playback.PLAYING), playWhenReady = false))
+        assertEquals(RemoteKeyCode.KEYCODE_MEDIA_PLAY_PAUSE, PlayerMapping.playPauseKey(m(Playback.PAUSED), playWhenReady = true))
+        assertNull(PlayerMapping.playPauseKey(m(Playback.PLAYING), playWhenReady = true))
+    }
     @Test fun seekCommandsBecomeCtl() {
         assertEquals(Ctl("skip", -10_000), PlayerMapping.ctl(Player.COMMAND_SEEK_BACK, 0))
         assertEquals(Ctl("skip", 10_000), PlayerMapping.ctl(Player.COMMAND_SEEK_FORWARD, 0))

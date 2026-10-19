@@ -60,8 +60,10 @@ push_install() {   # <local apk> <remote name> <commands after install...>
 
 if [ "$BRIDGE" = 1 ]; then
   # First, so its signature permission exists when the launcher that asks for it is installed.
+  # Usage access tells the bridge which app is in front, for players without a media session (HDrezka).
   push_install "$BRIDGE_APK" tvbridge.apk \
-    "cmd notification allow_listener com.gathin.tvbridge/com.gathin.tvbridge.MediaWatchService; echo bridge-listener-allowed"
+    "cmd notification allow_listener com.gathin.tvbridge/com.gathin.tvbridge.MediaWatchService; echo bridge-listener-allowed" \
+    "appops set com.gathin.tvbridge GET_USAGE_STATS allow; echo bridge-usage-access"
 fi
 
 push_install "$LAUNCHER_APK" tvhome.apk \

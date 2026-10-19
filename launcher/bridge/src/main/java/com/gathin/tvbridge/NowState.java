@@ -27,13 +27,20 @@ final class NowState {
     final long posUpdatedAt;
     /** Artwork id in the ArtCache, if any. */
     final String art;
-    /** What the player accepts: a subset of "pause", "seek", "next", "prev". */
+    /** What the player accepts: a subset of "pause", "seek", "skip" (±10 s, no seek to a point), "next", "prev". */
     final List<String> can;
     /** When this session last changed state; the newest one wins. */
     final long stateChangedAt;
+    /** A {@link KeyPlayers} player: the phone drives it with media keys rather than through the bridge. */
+    final boolean keys;
 
     NowState(String state, String app, String label, String title, String subtitle, long posMs, long durMs,
              float speed, long posUpdatedAt, String art, List<String> can, long stateChangedAt) {
+        this(state, app, label, title, subtitle, posMs, durMs, speed, posUpdatedAt, art, can, stateChangedAt, false);
+    }
+
+    NowState(String state, String app, String label, String title, String subtitle, long posMs, long durMs,
+             float speed, long posUpdatedAt, String art, List<String> can, long stateChangedAt, boolean keys) {
         this.state = state;
         this.app = app;
         this.label = label;
@@ -46,6 +53,7 @@ final class NowState {
         this.art = art;
         this.can = Collections.unmodifiableList(new ArrayList<>(can));
         this.stateChangedAt = stateChangedAt;
+        this.keys = keys;
     }
 
     boolean isIdle() {
@@ -64,6 +72,6 @@ final class NowState {
     boolean sameExceptPosition(NowState o) {
         return o != null && state.equals(o.state) && Objects.equals(app, o.app) && Objects.equals(label, o.label)
                 && Objects.equals(title, o.title) && Objects.equals(subtitle, o.subtitle) && durMs == o.durMs
-                && speed == o.speed && Objects.equals(art, o.art) && can.equals(o.can);
+                && speed == o.speed && Objects.equals(art, o.art) && can.equals(o.can) && keys == o.keys;
     }
 }

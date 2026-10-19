@@ -50,7 +50,8 @@ public class MediaWatchService extends NotificationListenerService {
     public void onListenerConnected() {
         watched = new HashSet<>(Arrays.asList(getResources().getStringArray(R.array.watched_apps)));
         youtube = new HashSet<>(Arrays.asList(getResources().getStringArray(R.array.youtube_apps)));
-        nowSource = new NowSource(getApplicationContext(), handler, new ArtCache(ArtCache.CAPACITY), () -> {
+        Set<String> keyPlayers = new HashSet<>(Arrays.asList(getResources().getStringArray(R.array.key_players)));
+        nowSource = new NowSource(getApplicationContext(), handler, new ArtCache(ArtCache.CAPACITY), keyPlayers, () -> {
             CompanionServer server = CompanionServer.running();
             if (server != null) server.nowChanged();
         });

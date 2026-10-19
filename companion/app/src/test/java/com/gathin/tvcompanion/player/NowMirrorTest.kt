@@ -26,6 +26,8 @@ class NowMirrorTest {
         val m = NowMirror.of(now(null), shelf, null)
         assertEquals("SmartTube", m.title); assertNull(m.subtitle)
     }
+    @Test fun aKeyPlayerStaysOne() = assertEquals(true, NowMirror.of(
+        NowInfo("paused", "ru.astroapps.hdrezka", "HDrezka", null, null, 0, 0, 0f, null, setOf("pause", "skip"), keys = true), shelf, null).keys)
     @Test fun pausedDoesNotRun() = assertEquals(0f, NowMirror.of(now("x", state = "paused"), shelf, null).speed)
     @Test fun unknownStatesAreIdle() {
         assertEquals(Playback.IDLE, NowMirror.of(NowInfo.IDLE, shelf, key).playback)

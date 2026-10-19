@@ -21,6 +21,8 @@ data class Mirror(
     val durationMs: Long,
     val speed: Float,
     val can: Set<String>,
+    /** Driven with media keys through the Remote service rather than through the bridge; see [NowInfo.keys]. */
+    val keys: Boolean = false,
 ) {
     companion object {
         val IDLE = Mirror(Playback.IDLE, null, null, null, null, 0, 0, 0f, emptySet())
@@ -53,6 +55,7 @@ object NowMirror {
             durationMs = now.dur,
             speed = if (playback == Playback.PLAYING) now.speed else 0f,
             can = now.can,
+            keys = now.keys,
         )
     }
 

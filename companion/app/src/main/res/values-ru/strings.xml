@@ -25,6 +25,8 @@
     <string name="notif_asleep">ТВ спит</string>
 
     <string name="tab_remote">Пульт</string>
+    <string name="tab_apps">Приложения</string>
+    <string name="tab_continue">Продолжить</string>
     <string name="remote_power_on">Включить ТВ</string>
     <string name="remote_unpaired">Телефон больше не сопряжён с ТВ</string>
     <string name="remote_offline">Пульт не подключён</string>

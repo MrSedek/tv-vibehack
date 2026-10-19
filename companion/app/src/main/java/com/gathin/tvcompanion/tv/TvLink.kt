@@ -3,6 +3,8 @@ package com.gathin.tvcompanion.tv
 import android.content.Context
 import android.util.Log
 import com.gathin.tvcompanion.bridge.BridgeClient
+import com.gathin.tvcompanion.bridge.Links
+import com.gathin.tvcompanion.bridge.ShelfItem
 import com.gathin.tvcompanion.player.Mirror
 import com.gathin.tvcompanion.player.NowMirror
 import com.gathin.tvcompanion.remote.RemoteClient
@@ -93,6 +95,27 @@ class TvLink(ctx: Context) {
         bridge.stop()
         remote.disconnect()
         wifi.stop()
+    }
+
+    /** Launches the TV's app [pkg] through the bridge's trampoline; false while the Remote service is not ready. */
+    fun openApp(pkg: String): Boolean {
+        val opened = remote.link(Links.openApp(pkg))
+        Log.i(TAG, if (opened) "open app $pkg" else "open app $pkg dropped: remote not ready")
+        return opened
+    }
+
+    /**
+     * Reopens the shelf [item] on the TV where it was left; false while the Remote service is not
+     * ready. The item becomes [openedKey] before the link goes out, so the first now from a player
+     * that names nothing finds it; a link that does not go out puts the one before back.
+     */
+    fun openShelfItem(item: ShelfItem): Boolean {
+        val before = openedKey.value
+        openedKey.value = item.key
+        val opened = remote.link(Links.openKey(item.key))
+        if (!opened) openedKey.compareAndSet(item.key, before)
+        Log.i(TAG, if (opened) "open shelf ${item.key}" else "open shelf ${item.key} dropped: remote not ready")
+        return opened
     }
 
     /**

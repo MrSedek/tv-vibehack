@@ -20,11 +20,14 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -35,6 +38,8 @@ import com.gathin.tvcompanion.R
 import com.gathin.tvcompanion.service.TvLinkService
 import com.gathin.tvcompanion.tv.TvLink
 import com.gathin.tvcompanion.tv.WifiWatch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * The app's only activity: the setup until both pairings are done, then the tabs. A TV that no
@@ -78,13 +83,18 @@ class MainActivity : ComponentActivity() {
 /** The app's tabs, in the bottom bar's order. */
 private enum class Tab(@StringRes val label: Int, @DrawableRes val icon: Int) {
     REMOTE(R.string.tab_remote, R.drawable.ic_tab_remote),
+    APPS(R.string.tab_apps, R.drawable.ic_tab_apps),
+    CONTINUE(R.string.tab_continue, R.drawable.ic_tab_continue),
 }
 
 @Composable
 private fun Tabs(link: TvLink, onPair: () -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Tab.REMOTE) }
+    val snackbars = remember { SnackbarHostState() }
+    val remoteOffline = rememberRemoteOffline(snackbars)
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbars) },
         bottomBar = {
             NavigationBar {
                 for (t in Tab.entries) {
@@ -103,7 +113,20 @@ private fun Tabs(link: TvLink, onPair: () -> Unit) {
         Box(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
             when (tab) {
                 Tab.REMOTE -> RemoteScreen(link, onPair)
+                Tab.APPS -> AppsScreen(link, remoteOffline)
+                Tab.CONTINUE -> ShelfScreen(link, remoteOffline)
             }
         }
+    }
+}
+
+/** Shows [R.string.remote_offline] in [snackbars]; a tap while it is up adds no second one. */
+@Composable
+private fun rememberRemoteOffline(snackbars: SnackbarHostState): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val text = stringResource(R.string.remote_offline)
+    return remember(snackbars, scope, text) {
+        var shown: Job? = null
+        { if (shown?.isActive != true) shown = scope.launch { snackbars.showSnackbar(text) } }
     }
 }

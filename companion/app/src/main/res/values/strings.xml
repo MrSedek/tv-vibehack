@@ -25,6 +25,8 @@
     <string name="notif_asleep">TV is asleep</string>
 
     <string name="tab_remote">Remote</string>
+    <string name="tab_apps">Apps</string>
+    <string name="tab_continue">Continue</string>
     <string name="remote_power_on">Turn the TV on</string>
     <string name="remote_unpaired">This phone is no longer paired with the TV</string>
     <string name="remote_offline">Remote not connected</string>

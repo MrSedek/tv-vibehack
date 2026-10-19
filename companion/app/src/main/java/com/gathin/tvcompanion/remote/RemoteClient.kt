@@ -26,7 +26,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,14 +33,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The phone's side of the TV's Remote service. While [connect]ed it keeps the command channel
  * (port 6466) up, trying again with the bridge's pauses, until [disconnect] or until the TV refuses
  * this phone's key. [startPairing] pairs on port 6467. Sockets come from [sockets], so they go over
- * the Wi-Fi network even when mobile data is the default one.
+ * the Wi-Fi network even when mobile data is the default one; it waits while there is none.
  */
-class RemoteClient(private val scope: CoroutineScope, private val sockets: () -> SocketFactory) {
+class RemoteClient(private val scope: CoroutineScope, private val sockets: suspend () -> SocketFactory) {
 
     sealed interface State {
         /** Not connecting: never asked to, or [disconnect]ed. */
@@ -81,6 +81,9 @@ class RemoteClient(private val scope: CoroutineScope, private val sockets: () ->
     /** The touch behind the key this thread is pressing, for [Connection.send]; see [key]. */
     private val touch = ThreadLocal<Long?>()
 
+    /** Ends the pause before the next attempt; a wake-up sent during an attempt ends the pause after it. */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
     /** Keeps the command channel to [host] up; does nothing while it already is, or is trying to be. */
     fun connect(host: String) {
         synchronized(lock) {
@@ -90,6 +93,17 @@ class RemoteClient(private val scope: CoroutineScope, private val sockets: () ->
             live = null
             _state.value = State.Connecting
             loop = scope.launch(Dispatchers.IO) { keepConnected(host) }
+        }
+    }
+
+    /**
+     * Tries the TV at once if the client is waiting to try again, or skips the pause after the
+     * attempt under way: the bridge has just let the phone in, so the TV is up. Only while
+     * [State.Connecting]; [State.Unpaired] waits for a new pairing, and [State.Off] for [connect].
+     */
+    fun retryNow() {
+        synchronized(lock) {
+            if (loop?.isActive == true && _state.value == State.Connecting) wake.trySend(Unit)
         }
     }
 
@@ -174,13 +188,16 @@ class RemoteClient(private val scope: CoroutineScope, private val sockets: () ->
     }
 
     /**
-     * Connects, serves and connects again after [Reconnect.delayMs] until cancelled. A TLS failure
-     * before the TV has started the session means it no longer knows this phone's key: then it stops.
+     * Connects, serves and connects again after [Reconnect.delayMs], or at once after [retryNow],
+     * until cancelled. A TLS failure before the TV has started the session means it no longer knows
+     * this phone's key: then it stops.
      */
     private suspend fun keepConnected(host: String) {
         val job = currentCoroutineContext().job
         var attempt = 0
         while (true) {
+            // A wake-up from before this attempt is spent; one that comes during it skips the pause after it.
+            wake.tryReceive()
             var started = false
             val lost = try {
                 serve(job, host) { started = true }
@@ -195,11 +212,15 @@ class RemoteClient(private val scope: CoroutineScope, private val sockets: () ->
                 e.toString()
             }
             if (!publish(job, State.Connecting)) return
-            if (started) attempt = 0
+            if (started) {
+                attempt = 0
+                // Sent before the TV took commands: it is no reason to skip this pause.
+                wake.tryReceive()
+            }
             val ms = Reconnect.delayMs(attempt++)
             Log.i(TAG, "remote lost: $lost")
             Log.i(TAG, "remote retry in $ms")
-            delay(ms)
+            if (withTimeoutOrNull(ms) { wake.receive() } != null) Log.i(TAG, "remote retry now")
         }
     }
 

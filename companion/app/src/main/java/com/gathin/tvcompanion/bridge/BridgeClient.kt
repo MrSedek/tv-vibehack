@@ -35,12 +35,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  * certificate other than the pinned one, which only [repair] gets past. Without a token the phone
  * pairs through the TV's own trampoline: the bridge's nonce goes back as a link [openLink] opens on
  * the TV. Sockets come from [sockets], so they go over the Wi-Fi network even when mobile data is
- * the default one.
+ * the default one; it waits while there is none.
  */
 class BridgeClient(
     private val store: TvStore,
     private val openLink: (String) -> Boolean,
-    private val sockets: () -> SocketFactory,
+    private val sockets: suspend () -> SocketFactory,
     private val finder: TvFinder,
     private val scope: CoroutineScope,
     private val clock: () -> Long = SystemClock::elapsedRealtime,

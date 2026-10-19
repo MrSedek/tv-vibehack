@@ -21,7 +21,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Everything the app has to do with the TV: what it remembers, the network, finding it, its Remote
- * service and bridge. Only [com.gathin.tvcompanion.service.TvLinkService] calls [start] and [stop].
+ * service and bridge. Only [com.gathin.tvcompanion.service.TvLinkService] calls [start] and [stop];
+ * the Wi-Fi watch runs from the start, since the screens and the receivers ask it too.
  */
 class TvLink(ctx: Context) {
 
@@ -55,13 +56,16 @@ class TvLink(ctx: Context) {
     private var wakeWatch: AutoCloseable? = null
 
     init {
+        wifi.start()
         // The bridge looks for the TV at another address when the stored one stops answering, and
-        // the Remote service is at the new address too: once the bridge is in, the Remote client follows.
+        // the Remote service is at the new address too: once the bridge is in, the Remote client
+        // follows. The TV is up then, so a Remote client waiting to try again tries now.
         scope.launch {
             bridge.link.collect {
                 if (it == BridgeClient.Link.HOME) {
                     tvAsleep(false)
                     followHost()
+                    remote.retryNow()
                 }
             }
         }
@@ -83,7 +87,6 @@ class TvLink(ctx: Context) {
      */
     @Synchronized
     fun start() {
-        wifi.start()
         store.host?.let(remote::connect)
         bridge.start()
         bridge.retryNow(lookAround = true)
@@ -94,7 +97,6 @@ class TvLink(ctx: Context) {
         tvAsleep(false)
         bridge.stop()
         remote.disconnect()
-        wifi.stop()
     }
 
     /** Launches the TV's app [pkg] through the bridge's trampoline; false while the Remote service is not ready. */

@@ -33,11 +33,14 @@ import com.gathin.tvcompanion.tv.Presence
 import com.gathin.tvcompanion.tv.presence
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -46,9 +49,10 @@ import kotlinx.coroutines.withContext
 /**
  * The connectedDevice foreground service that holds the link to the TV while the phone is home: it
  * alone starts and stops [com.gathin.tvcompanion.tv.TvLink]. Its notification is quiet while nothing
- * plays and the media session's card while something does. It stops when Wi-Fi goes, and when the
- * bridge has been silent for two minutes on another Wi-Fi than the one it was last reached over; on
- * that same Wi-Fi the TV is only asleep, and the service waits for it.
+ * plays and the media session's card while something does. It runs only on Wi-Fi: started without
+ * it, it stops at once. It stops when Wi-Fi goes, and when the bridge has been silent for two
+ * minutes on another Wi-Fi than the one it was last reached over; on that same Wi-Fi the TV is only
+ * asleep, and the service waits for it.
  */
 @OptIn(UnstableApi::class)
 class TvLinkService : Service() {
@@ -75,6 +79,8 @@ class TvLinkService : Service() {
     private var buttons: List<SlotButton>? = null
     /** What the notification shows, so an unchanged one is not posted again. */
     private var posted: Any? = null
+    /** It was posted while the app could not notify, so the system dropped it; see [renotify]. */
+    private var dropped = false
     /** The card as the log last named it. */
     private var logged: Pair<Playback, String?>? = null
 
@@ -89,6 +95,7 @@ class TvLinkService : Service() {
             .setSessionActivity(notifications.open)
             .setCallback(Commands())
             .build()
+        scope.launch { renotifyAsks.collect { if (dropped && notifications.allowed) post(force = true) } }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -100,11 +107,20 @@ class TvLinkService : Service() {
             return START_NOT_STICKY
         }
         Log.i(TAG, "service start $reason")
-        // Before the watches: starting the bridge gives it its two minutes to answer.
-        link.start()
-        if (!watching) {
-            watching = true
-            watch()
+        // Undispatched: with Wi-Fi known, the link comes up before this returns.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Without Wi-Fi the TV is out of reach, and the link must not go out over mobile data.
+            // The Wi-Fi watch gets a second to report a network before the service gives up.
+            if (link.wifi.settled() == null) {
+                stop("no wifi")
+                return@launch
+            }
+            // Before the watches: starting the bridge gives it its two minutes to answer.
+            link.start()
+            if (!watching) {
+                watching = true
+                watch()
+            }
         }
         return START_STICKY
     }
@@ -127,12 +143,9 @@ class TvLinkService : Service() {
                     delay(CHECK_EVERY_MS)
                 }
             }
-            // Wi-Fi shows up a moment after the start; only losing it counts, and it goes first.
-            var hadWifi = false
+            // The start found Wi-Fi; losing it goes before anything else.
             combine(link.bridge.link, link.wifi.network, ticks) { _, network, _ -> network }.collect { network ->
-                if (network != null) {
-                    hadWifi = true
-                } else if (hadWifi) {
+                if (network == null) {
                     stop("wifi lost")
                     return@collect
                 }
@@ -213,6 +226,7 @@ class TvLinkService : Service() {
         return try {
             ServiceCompat.startForeground(this, Notifications.ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             posted = look
+            dropped = !notifications.allowed
             true
         } catch (e: RuntimeException) {
             // ForegroundServiceStartNotAllowedException or SecurityException: the system won't have it.
@@ -292,6 +306,19 @@ class TvLinkService : Service() {
         private const val CHECK_EVERY_MS = 10_000L
         private val NEXT = SessionCommand("tv.next", Bundle.EMPTY)
         private val PREV = SessionCommand("tv.prev", Bundle.EMPTY)
+
+        /** Asks the running service, if there is one, to post its notification again; see [renotify]. */
+        private val renotifyAsks = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+        /**
+         * Has the running service, if any, post its notification again if the system dropped it:
+         * one posted before the user allows notifications is gone for good, and the setup starts
+         * the service before it asks. Nothing happens when the notification is showing, or when
+         * no service runs.
+         */
+        fun renotify() {
+            renotifyAsks.tryEmit(Unit)
+        }
 
         /**
          * Starts the service, or tells the running one to bring up whatever is down; [reason] is for

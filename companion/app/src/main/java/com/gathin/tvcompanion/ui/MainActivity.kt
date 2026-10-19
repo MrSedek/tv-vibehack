@@ -33,11 +33,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.lifecycleScope
 import com.gathin.tvcompanion.CompanionApp
 import com.gathin.tvcompanion.R
 import com.gathin.tvcompanion.service.TvLinkService
 import com.gathin.tvcompanion.tv.TvLink
 import com.gathin.tvcompanion.tv.WifiWatch
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -75,8 +77,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // The link service holds the link; coming to the front brings it up, wherever the phone is.
-        if (CompanionApp.link.store.isSetUp) TvLinkService.start(this, "app")
+        val link = CompanionApp.link
+        if (!link.store.isSetUp) return
+        // The link service holds the link; coming to the front brings it up, wherever the phone is,
+        // as long as it is on Wi-Fi. Without it there is no TV to reach; the service would only stop.
+        lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (link.wifi.settled() != null) TvLinkService.start(this@MainActivity, "app")
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Notifications may have been allowed since the service last posted, here or in the settings.
+        TvLinkService.renotify()
     }
 }
 

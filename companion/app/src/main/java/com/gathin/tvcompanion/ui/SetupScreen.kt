@@ -270,11 +270,14 @@ private fun CodeStep(link: TvLink, host: String, name: String?, onFailed: () -> 
 private fun ColumnScope.BridgeStep(link: TvLink, onHome: () -> Unit) {
     val ctx = LocalContext.current
     val state by link.bridge.link.collectAsStateWithLifecycle()
-    LaunchedEffect(state) {
+    val wifi by link.wifi.network.collectAsStateWithLifecycle()
+    val onWifi = wifi != null
+    LaunchedEffect(state, onWifi) {
         when (state) {
             // The link service runs the bridge. It is not running yet, or no longer: the process may
-            // have been restarted since the code step, or the service gave up on a silent TV.
-            BridgeClient.Link.OFF -> TvLinkService.start(ctx, "setup")
+            // have been restarted since the code step, or the service gave up on a silent TV or on
+            // lost Wi-Fi. It runs only on Wi-Fi, so without it the step waits for Wi-Fi to come back.
+            BridgeClient.Link.OFF -> if (onWifi) TvLinkService.start(ctx, "setup")
             BridgeClient.Link.HOME -> onHome()
             else -> Unit
         }
@@ -313,6 +316,8 @@ private fun ColumnScope.BackgroundStep(onDone: () -> Unit) {
     val askExemption = { if (!isExempt(ctx)) requestExemption(ctx) }
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notifying = granted
+        // The link service has run since the bridge step; what it posted until now was dropped.
+        if (granted) TvLinkService.renotify()
         askExemption()
     }
     val allow = { if (canNotify(ctx)) askExemption() else askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }

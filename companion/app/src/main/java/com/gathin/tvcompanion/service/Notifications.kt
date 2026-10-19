@@ -1,14 +1,17 @@
 package com.gathin.tvcompanion.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaStyleNotificationHelper
@@ -42,6 +45,10 @@ class Notifications(private val ctx: Context) {
             },
         ))
     }
+
+    /** Whether the system shows what is posted: the user has allowed notifications. */
+    val allowed: Boolean
+        get() = ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     /** What the link is doing ([title]: connected, looking, the TV asleep), under the TV's name. */
     fun quiet(title: String, tvName: String?): Notification = NotificationCompat.Builder(ctx, LINK)

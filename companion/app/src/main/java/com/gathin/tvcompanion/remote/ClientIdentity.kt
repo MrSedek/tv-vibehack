@@ -72,6 +72,10 @@ object ClientIdentity {
                         KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
                     // TLS 1.2 signs with PKCS#1, TLS 1.3 with PSS.
                     .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1, KeyProperties.SIGNATURE_PADDING_RSA_PSS)
+                    // Conscrypt hands this key to BoringSSL as a raw RSA key: BoringSSL pads PSS itself and
+                    // asks the key store for RSA/ECB/NoPadding, which KeyMint signs only with padding NONE.
+                    // Without it the TLS 1.3 handshake fails (INCOMPATIBLE_PADDING_MODE).
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setCertificateSubject(X500Principal("CN=tvcompanion"))
                     .setCertificateSerialNumber(BigInteger.ONE)
                     .setCertificateNotBefore(Date())

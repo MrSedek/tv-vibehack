@@ -5,15 +5,26 @@ package com.gathin.tvhome;
  * rest fill rows of {@code columns}. The two rows can differ in width, so the layout manager works
  * in {@link #spanCount()} spans and D-pad moves map columns between the rows by horizontal position.
  * Plain Java so it can be unit tested.
+ *
+ * <p>The dock row is divided into {@link #dockSlots} equal slots, never fewer than
+ * {@link #DOCK_SLOTS} (capped at the grid's columns), so one or two dock apps keep the size of a
+ * full dock and sit from the left instead of stretching across the screen. The last dock app also
+ * takes the empty slots after it, so the grid still starts on the next row.
  */
 final class GridMath {
 
+    /** The dock is sized for this many apps even when it holds fewer. */
+    static final int DOCK_SLOTS = 4;
+
     final int dockSize;
     final int columns;
+    /** Slots the dock row is divided into: at least dockSize, 0 without a dock. */
+    final int dockSlots;
 
     GridMath(int dockSize, int columns) {
         this.dockSize = Math.max(0, dockSize);
         this.columns = Math.max(1, columns);
+        this.dockSlots = this.dockSize == 0 ? 0 : Math.max(this.dockSize, Math.min(DOCK_SLOTS, this.columns));
     }
 
     boolean isDock(int position) {
@@ -22,11 +33,14 @@ final class GridMath {
 
     /** Spans per row: the smallest number both row widths divide. */
     int spanCount() {
-        return lcm(Math.max(1, dockSize), columns);
+        return lcm(Math.max(1, dockSlots), columns);
     }
 
     int spanSize(int position) {
-        return spanCount() / (isDock(position) ? Math.max(1, dockSize) : columns);
+        if (!isDock(position)) return spanCount() / columns;
+        int slot = spanCount() / dockSlots;
+        // The last dock app fills the rest of the row so no grid tile slides up beside it.
+        return position == dockSize - 1 ? spanCount() - slot * (dockSize - 1) : slot;
     }
 
     int column(int position) {
@@ -43,7 +57,7 @@ final class GridMath {
         int gi = position - dockSize;
         if (gi < columns) {
             if (dockSize == 0) return -1;
-            return mapColumn(gi, columns, dockSize);
+            return Math.min(dockSize - 1, mapColumn(gi, columns, dockSlots));
         }
         return position - columns;
     }
@@ -52,7 +66,7 @@ final class GridMath {
     int down(int position, int count) {
         if (isDock(position)) {
             if (count <= dockSize) return position;
-            return Math.min(dockSize + mapColumn(position, dockSize, columns), count - 1);
+            return Math.min(dockSize + mapColumn(position, dockSlots, columns), count - 1);
         }
         int gi = position - dockSize;
         int gridCount = count - dockSize;

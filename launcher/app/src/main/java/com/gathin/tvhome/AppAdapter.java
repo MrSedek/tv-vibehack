@@ -16,6 +16,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.util.LruCache;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -41,7 +42,8 @@ import java.util.concurrent.Executors;
 /**
  * App tiles: the dock (the favourites that are installed, in their order) first, then the rest
  * alphabetically or by last launch. Tile sizes follow the grid width: a dock tile takes the row in
- * dockSize parts, a grid tile in columns parts, so the dock can be wider than the grid.
+ * {@link GridMath#dockSlots} parts (at least four, so a short dock doesn't blow up), a grid tile in
+ * columns parts, so the dock can be wider than the grid.
  */
 public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
 
@@ -211,12 +213,18 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
 
     // ---- tile sizes ------------------------------------------------------------------------------
 
+    /** Width of one cell for a position: a dock slot or a grid column; 0 before layout. */
+    private int cellWidthPx(int position) {
+        int inner = recycler != null ? recycler.getWidth() - recycler.getPaddingLeft() - recycler.getPaddingRight() : 0;
+        if (inner <= 0) return 0;
+        int parts = math.isDock(position) ? Math.max(1, math.dockSlots) : math.columns;
+        return inner / parts;
+    }
+
     /** Card width for a position: its share of the grid's width minus the gap. */
     int cardWidthPx(int position) {
-        int inner = recycler != null ? recycler.getWidth() - recycler.getPaddingLeft() - recycler.getPaddingRight() : 0;
-        if (inner <= 0) return (int) (180 * density);
-        int parts = math.isDock(position) ? Math.max(1, math.dockSize) : math.columns;
-        int cell = inner / parts;
+        int cell = cellWidthPx(position);
+        if (cell <= 0) return (int) (180 * density);
         return Math.max((int) (MIN_CARD_DP * density), cell - (int) (GAP_DP * density));
     }
 
@@ -231,17 +239,26 @@ public class AppAdapter extends RecyclerView.Adapter<AppAdapter.Holder> {
 
     private void size(Holder h, int position) {
         int w = cardWidthPx(position), ht = cardHeightPx(w);
-        ViewGroup.LayoutParams lp = h.card.getLayoutParams();
-        if (lp.width != w || lp.height != ht) {
+        // Dock cards sit at the start of their slot: the last dock app's cell also covers the empty
+        // slots after it (GridMath.spanSize), so centring would push it into the middle of the row.
+        boolean dock = math.isDock(position);
+        int gravity = (dock ? Gravity.START : Gravity.CENTER_HORIZONTAL) | Gravity.TOP;
+        int start = dock ? Math.max(0, (cellWidthPx(position) - w) / 2) : 0;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) h.card.getLayoutParams();
+        if (lp.width != w || lp.height != ht || lp.gravity != gravity || lp.getMarginStart() != start) {
             lp.width = w;
             lp.height = ht;
+            lp.gravity = gravity;
+            lp.setMarginStart(start);
             h.card.setLayoutParams(lp);
         }
         FrameLayout.LayoutParams nl = (FrameLayout.LayoutParams) h.name.getLayoutParams();
         int top = ht + (int) (7 * density);
-        if (nl.width != w || nl.topMargin != top) {
+        if (nl.width != w || nl.topMargin != top || nl.gravity != gravity || nl.getMarginStart() != start) {
             nl.width = w;
             nl.topMargin = top;
+            nl.gravity = gravity;
+            nl.setMarginStart(start);
             h.name.setLayoutParams(nl);
         }
         int iconPx = Math.min((int) (50 * density), ht / 2);

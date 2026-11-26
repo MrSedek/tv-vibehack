@@ -75,6 +75,71 @@ public class GridMathTest {
     }
 
     @Test
+    public void oneDockAppKeepsTheSizeOfAFullDock() {
+        // A lone dock app used to span the whole row and blow up to the screen's width.
+        GridMath m = new GridMath(1, 5);
+        assertEquals(4, m.dockSlots);       // sized as one of four, like the default dock
+        assertEquals(20, m.spanCount());
+        assertEquals(20, m.spanSize(0));    // still ends the row, so the grid starts below it
+        assertEquals(4, m.spanSize(1));
+        assertEquals(1, m.down(0, 10));     // dock slot 0 -> grid column 0
+        for (int p = 1; p <= 5; p++) assertEquals(0, m.up(p));   // whole first row -> the only dock app
+        assertTrue(m.atLeftEdge(0));
+        assertTrue(m.atRightEdge(0, 10));
+    }
+
+    @Test
+    public void twoAndThreeDockAppsSitInTheirSlotsFromTheLeft() {
+        GridMath two = new GridMath(2, 5);
+        assertEquals(4, two.dockSlots);
+        assertEquals(5, two.spanSize(0));
+        assertEquals(15, two.spanSize(1));  // last dock app takes the rest of the row
+        assertEquals(2, two.down(0, 20));   // slot 0 -> column 0
+        assertEquals(3, two.down(1, 20));   // slot 1 -> column 1
+        assertEquals(1, two.up(6));         // column 4 -> nearest dock app, clamped to the last one
+        assertTrue(two.atRightEdge(1, 20));
+
+        GridMath three = new GridMath(3, 5);
+        assertEquals(4, three.dockSlots);
+        assertEquals(10, three.spanSize(2));
+        assertEquals(3 + 3, three.down(2, 20));   // slot 2 -> column 3
+    }
+
+    @Test
+    public void fullDockOverMoreColumnsIsUnchanged() {
+        GridMath m = new GridMath(5, 5);
+        assertEquals(5, m.dockSlots);
+        assertEquals(5, m.spanCount());
+        assertEquals(1, m.spanSize(4));
+    }
+
+    @Test
+    public void narrowGridCapsTheSlots() {
+        GridMath m = new GridMath(1, 3);
+        assertEquals(3, m.dockSlots);       // never more slots than grid columns
+        assertEquals(3, m.spanSize(0));
+    }
+
+    @Test
+    public void dockSpansAlwaysFillExactlyOneRow() {
+        for (int columns = 1; columns <= 7; columns++) {
+            for (int dock = 1; dock <= columns; dock++) {
+                GridMath m = new GridMath(dock, columns);
+                int sum = 0;
+                for (int p = 0; p < dock; p++) sum += m.spanSize(p);
+                assertEquals("dock " + dock + " over " + columns, m.spanCount(), sum);
+                assertTrue(m.dockSlots >= dock);
+                for (int g = dock; g < dock + columns; g++) {
+                    int up = m.up(g);
+                    assertTrue("up from " + g + " lands in the dock", up >= 0 && up < dock);
+                    int down = m.down(up, dock + columns);
+                    assertTrue("down from the dock lands in the first grid row", down >= dock && down < dock + columns);
+                }
+            }
+        }
+    }
+
+    @Test
     public void columnMapping() {
         assertEquals(0, GridMath.mapColumn(0, 4, 5));
         assertEquals(4, GridMath.mapColumn(3, 4, 5));

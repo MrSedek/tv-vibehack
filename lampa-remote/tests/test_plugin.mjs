@@ -129,6 +129,32 @@ before(async () => {
 
 after(() => server && server.kill());
 
+test('season and episode numbers from player titles', async () => {
+  const plugin = await httpRequest('GET', base + '/plugin.js');
+  const Lampa = fakeLampa();
+  const sandbox = { Lampa, XMLHttpRequest: class { open() {} setRequestHeader() {} send() {} }, setTimeout: () => 0, clearTimeout() {}, console, appready: true };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(plugin.text, sandbox);
+  const cases = {
+    'S1 / Серия 2': [1, 2],
+    'S12 / СЕРИЯ 10': [12, 10],
+    '2 сезон 5 серия': [2, 5],
+    'Сезон 3, Серия 7': [3, 7],
+    'S01E05': [1, 5],
+    'Дубляж': [null, null],
+  };
+  const got = {};
+  for (const title of Object.keys(cases)) {
+    let sent;
+    sandbox.XMLHttpRequest = class { open() {} setRequestHeader() {} send(body) { sent = body; } };
+    Lampa.Player.listener.send('start', { title });
+    const s = JSON.parse(sent);
+    got[title] = [s.season, s.episode];
+  }
+  assert.deepEqual(got, cases);
+});
+
 test('plugin and server: report state and run commands', async () => {
   const plugin = await httpRequest('GET', base + '/plugin.js');
   assert.equal(plugin.status, 200);
@@ -155,8 +181,12 @@ test('plugin and server: report state and run commands', async () => {
 
   // Open a series card, then play episode 1 of 2.
   Lampa.Listener.send('full', { type: 'complite', data: { movie: { id: 7, name: 'Тестовый сериал', original_name: 'Test Show', first_air_date: '2024-03-01' } } });
-  const playlist = [{ url: 'u1', title: 'Серия 1' }, { url: 'u2', title: 'Серия 2' }];
-  Lampa.Player.listener.send('start', { url: 'u1', title: 'Серия 1', playlist });
+  // Like Online Mod: start carries no playlist; the season's playlist arrives afterwards through
+  // PlayerPlaylist 'set', its urls are lazy functions, and Lampa may not know the position.
+  const lazy = () => {};
+  const playlist = [{ url: lazy, title: 'S1 / Серия 1' }, { url: lazy, title: 'S1 / Серия 2' }];
+  Lampa.Player.listener.send('start', { url: 'https://cdn/ep1.m3u8', title: 'S1 / Серия 1' });
+  Lampa.PlayerPlaylist.listener.send('set', { playlist, position: -1 });
   Lampa.PlayerVideo.listener.send('play', {});
   Lampa.PlayerVideo.listener.send('timeupdate', { current: 10, duration: 100 });
 
@@ -164,11 +194,14 @@ test('plugin and server: report state and run commands', async () => {
     const s = await getJson('/now');
     return s.active && s.playing && s.current === 10 ? s : null;
   }, 'playing state');
-  assert.equal(now.display, 'Тестовый сериал — Серия 1');
+  assert.equal(now.display, 'Тестовый сериал — S1 / Серия 1');
   assert.deepEqual(now.card, { id: 7, title: 'Тестовый сериал', original_title: 'Test Show', year: 2024, type: 'tv' });
+  assert.equal(now.season, 1);
+  assert.equal(now.episode, 1);
   assert.equal(now.duration, 100);
-  assert.equal(now.episode_index, 0);
+  assert.equal(now.episode_index, 0, 'found by title');
   assert.equal(now.episodes, 2);
+  assert.deepEqual(now.debug.events, { start: 1, playlist_set: 1, play: 1, timeupdate: 1 });
 
   // Commands reach the player.
   for (const cmd of [{ cmd: 'seek', value: 42 }, { cmd: 'playpause' }, { cmd: 'rewind', value: -30 }, { cmd: 'rewind', value: 15 }, { cmd: 'next' }]) {
@@ -181,7 +214,13 @@ test('plugin and server: report state and run commands', async () => {
 
   // Next episode inside the player only fires playlist 'select'.
   Lampa.PlayerPlaylist.listener.send('select', { playlist, position: 1, item: playlist[1] });
-  await waitFor(async () => (await getJson('/now')).display === 'Тестовый сериал — Серия 2', 'episode 2');
+  const ep2 = await waitFor(async () => {
+    const s = await getJson('/now');
+    return s.display === 'Тестовый сериал — S1 / Серия 2' ? s : null;
+  }, 'episode 2');
+  assert.equal(ep2.episode, 2);
+  assert.equal(ep2.episode_index, 1);
+  assert.equal(ep2.current, 0);
 
   Lampa.PlayerVideo.listener.send('pause', {});
   await waitFor(async () => (await getJson('/now')).playing === false, 'paused');

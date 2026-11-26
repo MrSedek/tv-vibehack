@@ -60,13 +60,16 @@ Open `http://<server-ip>:8765/` on a phone: title, episode, progress bar (tap to
 {
   "active": true,
   "playing": true,
-  "title": "Серия 3",
-  "display": "Название сериала — Серия 3",
-  "card": {"id": 1399, "title": "Название сериала", "original_title": "Original", "year": 2011, "type": "tv"},
+  "title": "S1 / Серия 2",
+  "display": "Ганнибал — S1 / Серия 2",
+  "card": {"id": 40008, "title": "Ганнибал", "original_title": "Hannibal", "year": 2013, "type": "tv"},
+  "season": 1,
+  "episode": 2,
   "current": 754.2,
-  "duration": 2710.5,
-  "episode_index": 2,
-  "episodes": 10,
+  "duration": 2602.5,
+  "episode_index": 1,
+  "episodes": 13,
+  "debug": {"events": {"start": 1, "playlist_set": 1, "play": 1, "timeupdate": 412}, "last": "timeupdate"},
   "tv_connected": true,
   "updated_ago": 0.4
 }
@@ -74,8 +77,11 @@ Open `http://<server-ip>:8765/` on a phone: title, episode, progress bar (tap to
 
 `active` is false when the player is closed. `current` and `duration` are seconds. `card` is
 Lampa's TMDB card when Lampa knows it, else `null`; `display` falls back to the player title.
-`tv_connected` says whether the plugin is talking to the server right now. `episode_index`
-counts from 0 and is `null` when it is unknown.
+`tv_connected` says whether the plugin is talking to the server right now. `season` and `episode`
+are parsed from the player title (`S1 / Серия 2`, `2 сезон 5 серия`, `S01E05`...) and are `null`
+when it has no numbers. `episode_index` is the position in the player's playlist, from 0, `null`
+when unknown. `debug.events` counts the player events since the player opened: if `timeupdate`
+stays at 0 while a video runs, Lampa's player events aren't reaching the plugin.
 
 `POST /cmd` with a JSON body, or the same fields in the query string:
 

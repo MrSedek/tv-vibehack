@@ -14,9 +14,13 @@
     var BASE = '__LAMPA_REMOTE_BASE__';
     var POLL_TIMEOUT_S = 25;
     var REPORT_EVERY_MS = 1000;
+    // "S1 / Серия 2" (Online Mod), "2 сезон 5 серия", "Сезон 3, Серия 7", "S01E05"
+    var SEASON_PATTERNS = [/\bS(\d+)/i, /(\d+)\s*сезон/i, /сезон\s*(\d+)/i];
+    var EPISODE_PATTERNS = [/S\d+\s*E(\d+)/i, /серия\s*(\d+)/i, /(\d+)\s*серия/i, /\bE(\d+)/i, /episode\s*(\d+)/i];
 
     var state = blank();
     var lastCard = null;
+    var currentUrl = null;
     var lastReport = 0;
     var reportTimer = null;
     var pollFailures = 0;
@@ -29,11 +33,45 @@
             title: '',          // what the player shows, e.g. "Серия 3"
             display: '',        // card title + episode, ready to show
             card: null,         // {id, title, original_title, year, type}
+            season: null,       // parsed from the title, e.g. "S1 / Серия 2" -> 1
+            episode: null,      // ... -> 2
             current: 0,         // seconds
             duration: 0,        // seconds
             episode_index: null,
-            episodes: 0
+            episodes: 0,
+            debug: { events: {}, last: null } // which player events arrived since the player opened
         };
+    }
+
+    function seen(name) {
+        state.debug.events[name] = (state.debug.events[name] || 0) + 1;
+        state.debug.last = name;
+    }
+
+    function firstNumber(text, patterns) {
+        for (var i = 0; i < patterns.length; i++) {
+            var m = patterns[i].exec(text);
+            if (m) return parseInt(m[1], 10);
+        }
+        return null;
+    }
+
+    function setTitle(title) {
+        state.title = title || '';
+        state.season = firstNumber(state.title, SEASON_PATTERNS);
+        state.episode = firstNumber(state.title, EPISODE_PATTERNS);
+        updateDisplay();
+    }
+
+    // Where the current item sits in a playlist: trust Lampa's position, else match url, else title.
+    // Online Mod gives playlist items lazy url functions, so the title match matters.
+    function locate(list, position) {
+        if (!list || !list.length) return null;
+        if (typeof position === 'number' && position >= 0 && position < list.length) return position;
+        var i = indexOfUrl(list, currentUrl);
+        if (i !== null) return i;
+        for (i = 0; i < list.length; i++) if (list[i] && state.title && list[i].title === state.title) return i;
+        return null;
     }
 
     function num(x) {
@@ -61,7 +99,7 @@
     }
 
     function indexOfUrl(list, url) {
-        if (!list || !url) return null;
+        if (!list || typeof url !== 'string' || !url) return null;
         for (var i = 0; i < list.length; i++) if (list[i] && list[i].url === url) return i;
         return null;
     }
@@ -157,24 +195,27 @@
         Lampa.Player.listener.follow('start', function (data) {
             data = data || {};
             state = blank();
+            seen('start');
             state.active = true;
-            state.title = data.title || '';
+            currentUrl = data.url;
             state.card = cardInfo(data.card || data.movie || lastCard);
+            setTitle(data.title);
             if (data.playlist && data.playlist.length) {
                 state.episodes = data.playlist.length;
-                state.episode_index = indexOfUrl(data.playlist, data.url);
+                state.episode_index = locate(data.playlist, null);
             }
-            updateDisplay();
             report(true);
         });
 
         Lampa.Player.listener.follow('destroy', function () {
             state = blank();
+            currentUrl = null;
             report(true);
         });
 
         Lampa.PlayerVideo.listener.follow('timeupdate', function (e) {
             if (!state.active || !e) return;
+            seen('timeupdate');
             state.current = num(e.current);
             state.duration = num(e.duration);
             report(false);
@@ -182,32 +223,49 @@
 
         Lampa.PlayerVideo.listener.follow('play', function () {
             if (!state.active) return;
+            seen('play');
             state.playing = true;
             report(true);
         });
 
         Lampa.PlayerVideo.listener.follow('pause', function () {
             if (!state.active) return;
+            seen('pause');
             state.playing = false;
             report(true);
         });
 
         Lampa.PlayerVideo.listener.follow('ended', function () {
             if (!state.active) return;
+            seen('ended');
             state.playing = false;
             report(true);
         });
 
-        // Next/previous episode inside the player does not fire Player 'start' again.
         if (Lampa.PlayerPlaylist && Lampa.PlayerPlaylist.listener) {
+            // Online Mod hands the season's playlist over after the player has started.
+            Lampa.PlayerPlaylist.listener.follow('set', function (e) {
+                if (!state.active || !e || !e.playlist) return;
+                seen('playlist_set');
+                state.episodes = e.playlist.length;
+                state.episode_index = locate(e.playlist, e.position);
+                report(true);
+            });
+
+            // Next/previous episode inside the player does not fire Player 'start' again.
             Lampa.PlayerPlaylist.listener.follow('select', function (e) {
                 if (!state.active || !e || !e.item) return;
-                state.title = e.item.title || state.title;
-                if (typeof e.position === 'number') state.episode_index = e.position;
-                if (e.playlist && e.playlist.length) state.episodes = e.playlist.length;
+                seen('playlist_select');
+                currentUrl = e.item.url;
+                setTitle(e.item.title || state.title);
+                if (e.playlist && e.playlist.length) {
+                    state.episodes = e.playlist.length;
+                    state.episode_index = locate(e.playlist, e.position);
+                } else if (typeof e.position === 'number') {
+                    state.episode_index = e.position;
+                }
                 state.current = 0;
                 state.duration = 0;
-                updateDisplay();
                 report(true);
             });
         }

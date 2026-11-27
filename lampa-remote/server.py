@@ -14,11 +14,16 @@ API:
     GET  /now     what is playing, JSON (see README.md)
     POST /cmd     {"cmd": "pause"}, {"cmd": "seek", "value": 1234}, {"cmd": "rewind", "value": -30} ...
                   query-string form works too: POST /cmd?cmd=rewind&value=30
+                  search / open_card / nav / select / screen drive Lampa's UI and wait for the
+                  plugin's answer: 200 {"ok", "error"?, "screen"?}, 409 plugin not connected,
+                  504 plugin did not answer
+    GET  /screen  what Lampa shows now (same as POST /cmd {"cmd": "screen"})
     GET  /        remote control page for a phone
 Used by the plugin:
     GET  /plugin.js            the plugin, with this server's address filled in
     POST /state                the plugin reports player state (JSON body)
     GET  /poll?timeout=25      the plugin waits for commands (long poll)
+    POST /result               the plugin answers a UI command: {"id", "ok", "error"?, "screen"?}
 """
 import argparse
 import json
@@ -26,6 +31,7 @@ import os
 import socket
 import threading
 import time
+import uuid
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -35,6 +41,7 @@ DEFAULT_PORT = 8765
 MAX_POLL_S = 30.0
 CONNECTED_GRACE_S = 10.0  # TV counts as connected this long after its last poll ended
 MAX_BODY = 64 * 1024
+UI_WAIT_S = 5.0  # how long a UI command waits for the plugin's answer
 
 # command -> what "value" must be: None (no value), "seconds" (>= 0), "delta" (non-zero)
 COMMANDS = {
@@ -47,6 +54,11 @@ COMMANDS = {
     "prev": None,
     "close": None,
 }
+# commands the plugin carries out in Lampa's UI and answers with POST /result
+UI_COMMANDS = {"search", "open_card", "nav", "select", "screen"}
+CARD_TYPES = ("movie", "tv")
+NAV_DIRS = ("up", "down", "left", "right", "enter", "back")
+MAX_TEXT = 200
 
 
 class Hub:
@@ -59,6 +71,8 @@ class Hub:
         self._commands = deque()
         self._pollers = 0
         self._last_poll = None
+        self._waiting = set()  # ids of UI commands somebody waits for
+        self._results = {}
 
     def set_state(self, state):
         with self._cv:
@@ -77,8 +91,36 @@ class Hub:
 
     def push(self, command):
         with self._cv:
+            if "id" in command:
+                self._waiting.add(command["id"])
             self._commands.append(command)
             self._cv.notify_all()
+
+    def wait_result(self, cid, timeout):
+        """Wait for the plugin's answer to command `cid`. Returns the result dict or None on timeout."""
+        with self._cv:
+            self._cv.wait_for(lambda: cid in self._results, timeout=timeout)
+            self._waiting.discard(cid)
+            return self._results.pop(cid, None)
+
+    def put_result(self, result):
+        """Store the plugin's answer; answers nobody waits for (late, unknown id) are dropped."""
+        with self._cv:
+            cid = result.get("id")
+            if cid in self._waiting:
+                self._results[cid] = {k: v for k, v in result.items() if k != "id"}
+                self._cv.notify_all()
+
+    def drop(self, cid):
+        """Remove a command the plugin has not picked up yet. Returns True if it was still queued."""
+        with self._cv:
+            self._waiting.discard(cid)
+            self._results.pop(cid, None)
+            for command in self._commands:
+                if command.get("id") == cid:
+                    self._commands.remove(command)
+                    return True
+            return False
 
     def take(self, timeout):
         with self._cv:
@@ -93,13 +135,58 @@ class Hub:
                 self._last_poll = time.time()
 
 
+def _text(data, field):
+    """A string field, trimmed, 1..MAX_TEXT characters. Returns (value, None) or (None, error)."""
+    value = data.get(field)
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= MAX_TEXT:
+        return None, "%s must be a string of 1-%d characters" % (field, MAX_TEXT)
+    return value.strip(), None
+
+
+def _int(data, field, low, high):
+    value = data.get(field)
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        return None, "%s must be an integer from %d to %d" % (field, low, high)
+    return value, None
+
+
+def parse_ui_command(data):
+    cmd = data["cmd"]
+    if cmd == "screen":
+        return {"cmd": cmd}, None
+    if cmd == "search":
+        query, error = _text(data, "query")
+        return ({"cmd": cmd, "query": query}, None) if not error else (None, error)
+    if cmd == "open_card":
+        cid, error = _int(data, "id", 1, 10**9)
+        if error:
+            return None, error
+        if data.get("type") not in CARD_TYPES:
+            return None, "type must be one of: %s" % ", ".join(CARD_TYPES)
+        return {"cmd": cmd, "id": cid, "type": data["type"]}, None
+    if cmd == "nav":
+        if data.get("dir") not in NAV_DIRS:
+            return None, "dir must be one of: %s" % ", ".join(NAV_DIRS)
+        return {"cmd": cmd, "dir": data["dir"]}, None
+    # select: exactly one of text / index
+    if ("text" in data) == ("index" in data):
+        return None, "select needs exactly one of text or index"
+    if "text" in data:
+        text, error = _text(data, "text")
+        return ({"cmd": cmd, "text": text}, None) if not error else (None, error)
+    index, error = _int(data, "index", 0, 499)
+    return ({"cmd": cmd, "index": index}, None) if not error else (None, error)
+
+
 def parse_command(data):
     """Validate a command dict. Returns (command, None) or (None, error message)."""
     if not isinstance(data, dict):
         return None, "expected a JSON object"
     cmd = data.get("cmd")
+    if cmd in UI_COMMANDS:
+        return parse_ui_command(data)
     if cmd not in COMMANDS:
-        return None, "unknown cmd %r, expected one of: %s" % (cmd, ", ".join(COMMANDS))
+        return None, "unknown cmd %r, expected one of: %s" % (cmd, ", ".join(list(COMMANDS) + sorted(UI_COMMANDS)))
     kind = COMMANDS[cmd]
     if kind is None:
         return {"cmd": cmd}, None
@@ -160,6 +247,26 @@ class Handler(BaseHTTPRequestHandler):
             host = "%s:%d" % (addr, port)
         return "http://" + host
 
+    def _run_command(self, command):
+        """Send a command to the plugin. UI commands wait for its answer (see UI_WAIT_S)."""
+        if command["cmd"] not in UI_COMMANDS:
+            self.hub.push(command)
+            print("command: %s" % json.dumps(command, ensure_ascii=False), flush=True)
+            self._send(200, {"ok": True, "command": command, "tv_connected": self.hub.now()["tv_connected"]})
+            return
+        if not self.hub.now()["tv_connected"]:
+            self._send(409, {"ok": False, "error": "plugin not connected"})
+            return
+        command = dict(command, id=uuid.uuid4().hex[:12])
+        self.hub.push(command)
+        print("command: %s" % json.dumps(command, ensure_ascii=False), flush=True)
+        result = self.hub.wait_result(command["id"], UI_WAIT_S)
+        if result is None:
+            self.hub.drop(command["id"])
+            self._send(504, {"ok": False, "error": "plugin did not answer"})
+        else:
+            self._send(200, result)
+
     def log_message(self, fmt, *args):  # keep the console for meaningful events only
         pass
 
@@ -184,6 +291,8 @@ class Handler(BaseHTTPRequestHandler):
                 timeout = 25.0
             timeout = max(0.0, min(timeout, MAX_POLL_S))
             self._send(200, {"commands": self.hub.take(timeout)})
+        elif url.path == "/screen":
+            self._run_command({"cmd": "screen"})
         elif url.path == "/plugin.js":
             js = read_static("plugin.js").decode("utf-8").replace("__LAMPA_REMOTE_BASE__", self._base_url())
             self._send(200, js, "application/javascript; charset=utf-8")
@@ -214,9 +323,13 @@ class Handler(BaseHTTPRequestHandler):
                 if error:
                     self._send(400, {"ok": False, "error": error})
                     return
-                self.hub.push(command)
-                print("command: %s" % json.dumps(command, ensure_ascii=False), flush=True)
-                self._send(200, {"ok": True, "command": command, "tv_connected": self.hub.now()["tv_connected"]})
+                self._run_command(command)
+            elif url.path == "/result":
+                result = self._json_body()
+                if not isinstance(result, dict):
+                    raise ValueError("result must be a JSON object")
+                self.hub.put_result(result)
+                self._send(200, {"ok": True})
             else:
                 self._send(404, {"error": "not found"})
         except (ValueError, UnicodeDecodeError) as e:

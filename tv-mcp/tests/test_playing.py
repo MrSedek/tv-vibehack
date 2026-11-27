@@ -134,3 +134,10 @@ def test_describe():
     assert k["source"] == "keys"
     assert k["note"] == "плеер не сообщает название и позицию"
     assert k["title"] is None and k["can"] == []
+
+
+@pytest.mark.parametrize("can", [5, "pause", {"pause": True}, None])
+def test_malformed_can_is_a_refusal_not_a_crash(can):
+    now = {**LAMPA_NOW, "can": can}
+    with pytest.raises(TvError):
+        plan_media("session", "pause", None, now, LAMPA)

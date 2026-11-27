@@ -5,7 +5,7 @@ import time
 
 import pytest
 from androidtvremote2 import CannotConnect
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 
 from tests.fakes import FakeAndroidTVRemote, FakeBridge, FakeRemote
 from tvmcp import tv as tv_mod
@@ -26,6 +26,7 @@ from tvmcp.errors import (
     NEED_PAIR_REMOTE,
     NOTHING_PLAYING,
     POWER_ON,
+    PRESS_TOO_LONG,
     PRESS_TOO_MANY,
     STICK_OFFLINE,
     TV_ALREADY_OFF,
@@ -498,13 +499,20 @@ async def test_press_rechecks_after_back_or_home(rig, key):
     assert remote.keys() == [key]
 
 
-async def test_settle_only_when_more_keys_follow(tmp_path):
+async def test_last_key_settles_in_the_next_call(tmp_path):
+    """A call ending in a settle key returns at once; the next call waits out the rest, a later one nothing."""
     remote = FakeRemote()
-    server = build_server(Tv(make_cfg(tmp_path, app_settle_timeout_s=1.0), remote, FakeBridge()))
-    start = time.monotonic()
-    await call(server, "tv_press", steps=[{"key": "DPAD_DOWN"}, {"key": "ENTER"}])
-    await call(server, "tv_press", steps=[{"key": "BACK"}])
-    assert time.monotonic() - start < 0.5  # the last key does not wait for a change that never comes
+    server = build_server(Tv(make_cfg(tmp_path, app_settle_timeout_s=0.3), remote, FakeBridge()))
+
+    async def timed(steps):
+        start = time.monotonic()
+        await call(server, "tv_press", steps=steps)
+        return time.monotonic() - start
+
+    assert await timed([{"key": "DPAD_DOWN"}, {"key": "ENTER"}]) < 0.15
+    assert await timed([{"key": "BACK"}]) >= 0.2  # waits for ENTER's settle before checking BACK
+    await asyncio.sleep(0.35)
+    assert await timed([{"key": "DPAD_UP"}]) < 0.1  # BACK's settle has long passed
 
 
 async def test_press_cap(rig):
@@ -622,3 +630,114 @@ async def test_arguments_are_bounded(rig, tool, args):
         await server.call_tool(tool, args)
     assert len(str(e.value)) < 600  # the oversized input is not echoed back
     assert remote.sent == [] and bridge.calls == []
+
+
+# ---- fix round 2 -------------------------------------------------------------------------------
+
+
+def later(remote, delay, app):
+    asyncio.get_running_loop().call_later(delay, setattr, remote, "current_app", app)
+
+
+async def test_queued_call_sees_what_the_last_key_opened(rig):
+    """[BACK] then a queued [ENTER]: BACK brings back Settings, pushed 10 ms later; ENTER is refused."""
+    remote, _, server = rig
+    remote.on_press = lambda key: later(remote, 0.01, SETTINGS) if key == "BACK" else None
+    a, b = await asyncio.gather(
+        server.call_tool("tv_press", {"steps": [{"key": "BACK"}]}),
+        server.call_tool("tv_press", {"steps": [{"key": "ENTER"}]}),
+    )
+    assert a.structured_content == {"pressed": 1, "refused": None}
+    assert b.structured_content == {"pressed": 0, "refused": FORBIDDEN_SCREEN}
+    assert remote.keys() == ["BACK"]
+
+
+async def test_queued_type_sees_what_enter_opened(rig):
+    remote, _, server = rig
+    remote.on_press = lambda key: later(remote, 0.01, SETTINGS) if key == "ENTER" else None
+    a, b = await asyncio.gather(
+        server.call_tool("tv_press", {"steps": [{"key": "ENTER"}]}),
+        server.call_tool("tv_type", {"text": "0000"}),
+    )
+    assert b.structured_content["refused"] == FORBIDDEN_SCREEN and ("text", "0000") not in remote.sent
+
+
+async def test_del_run_settles_before_the_next_key(rig):
+    """DEL works as Back in WebView apps: after a run of DELs the next key sees the new screen."""
+    remote, _, server = rig
+    remote.on_press = lambda key: later(remote, 0.01, SETTINGS) if key == "DEL" else None
+    r = await call(server, "tv_press", steps=[{"key": "DEL", "times": 3}, {"key": "ENTER"}])
+    assert r == {"pressed": 3, "refused": FORBIDDEN_SCREEN}
+    assert remote.keys() == ["DEL"] * 3
+
+
+async def test_del_run_ending_a_call_settles_in_the_next(rig):
+    remote, _, server = rig
+    remote.on_press = lambda key: later(remote, 0.01, SETTINGS) if key == "DEL" else None
+    for first in ({"steps": [{"key": "DEL"}]}, None):
+        remote.current_app = LAUNCHER
+        remote.sent.clear()
+        first_call = (
+            server.call_tool("tv_press", first) if first else server.call_tool("tv_type", {"text": "", "clear": 2})
+        )
+        _, b = await asyncio.gather(first_call, server.call_tool("tv_press", {"steps": [{"key": "ENTER"}]}))
+        assert b.structured_content == {"pressed": 0, "refused": FORBIDDEN_SCREEN}
+        assert "ENTER" not in remote.keys()
+
+
+async def test_type_ending_in_enter_settles_in_the_next_call(rig):
+    remote, _, server = rig
+    remote.on_press = lambda key: later(remote, 0.01, SETTINGS) if key == "ENTER" else None
+    _, b = await asyncio.gather(
+        server.call_tool("tv_type", {"text": "lofi", "enter": True}),
+        server.call_tool("tv_press", {"steps": [{"key": "DPAD_DOWN"}]}),
+    )
+    assert b.structured_content == {"pressed": 0, "refused": FORBIDDEN_SCREEN}
+
+
+async def test_power_settles_in_the_next_call(rig):
+    remote, bridge, server = rig
+    bridge.tv_on, remote.is_on = False, True
+    remote.on_press = lambda key: later(remote, 0.01, SETTINGS) if key == "HOME" else None
+    _, b = await asyncio.gather(
+        server.call_tool("tv_power", {"on": True}),
+        server.call_tool("tv_press", {"steps": [{"key": "DPAD_DOWN"}]}),
+    )
+    assert b.structured_content == {"pressed": 0, "refused": FORBIDDEN_SCREEN}
+
+
+async def test_open_waits_past_the_bridge_trampoline(rig, monkeypatch):
+    """A tvbridge:// link shows the bridge's trampoline first; the lock is held until the real app."""
+    monkeypatch.setattr(tv_mod, "OPEN_SETTLE_S", 1.0)
+    remote, bridge, server = rig
+    bridge.lampa = LampaView(connected=False, settings=False)
+
+    def on_link(link):
+        later(remote, 0.01, tv_mod.BRIDGE_PACKAGE)
+        later(remote, 0.08, LAMPA)
+
+    remote.on_link = on_link
+    opened, pressed = await asyncio.gather(
+        server.call_tool("tv_continue", {"key": "tmdb:tv:1399"}),
+        server.call_tool("tv_press", {"steps": [{"key": "DPAD_DOWN"}]}),
+    )
+    assert opened.structured_content["front_app"] == LAMPA
+    assert pressed.structured_content == {"pressed": 0, "refused": LAMPA_OFFLINE_KEYS}
+
+
+async def test_press_stops_after_its_time_budget(rig, monkeypatch):
+    monkeypatch.setattr(tv_mod, "PRESS_BUDGET_S", 0.05)
+    remote, _, server = rig
+    remote.press_delay = 0.02
+    r = await call(server, "tv_press", steps=[{"key": "DPAD_UP", "times": 20}])
+    assert r["refused"] == PRESS_TOO_LONG and 2 <= r["pressed"] < 20
+    assert len(remote.keys()) == r["pressed"]
+
+
+async def test_media_with_malformed_capabilities_is_refused(rig):
+    _, bridge, server = rig
+    bridge.now = {**LAMPA_NOW, "can": 5}
+    with pytest.raises(ToolError) as e:
+        await server.call_tool("tv_media", {"action": "pause"})
+    assert not isinstance(e.value, UnexpectedToolError)  # a refusal the model can read, not a crash
+    assert bridge.calls == []

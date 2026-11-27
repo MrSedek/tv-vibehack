@@ -70,7 +70,10 @@ def plan_media(
         need = _CAN.get(action)
         if need is None:
             raise TvError(unknown_action(action))
-        if need not in (bridge_now.get("can") or ()):
+        can = bridge_now.get("can")
+        if not isinstance(can, (list, tuple)):
+            can = ()  # malformed: the player can do nothing we know of
+        if need not in can:
             raise TvError(player_cannot(action))
         return MediaAction("ctl", action, ms, ())
     if action in _PLAY_KEYS:

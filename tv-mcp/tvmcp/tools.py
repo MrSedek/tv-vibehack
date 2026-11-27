@@ -70,7 +70,7 @@ def build_server(tv: Tv) -> MCPServer:
         "On screens the owner handles himself (system settings, the app store, Lampa's settings) only "
         "BACK and HOME work; on an unknown screen, or in Lampa while its plugin is offline, only media "
         "keys, BACK and HOME. Every key is checked against the screen as it is at that moment. At most "
-        "60 presses per call. The result says how many keys were pressed and why it stopped (refused).",
+        "60 presses per call, and a call stops after a minute. The result says how many keys were pressed and why it stopped (refused).",
     )
     async def tv_press(
         steps: Annotated[list[KeyStep], Field(min_length=1, max_length=60, description="Keys to press, in order")],

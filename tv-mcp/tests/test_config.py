@@ -66,8 +66,14 @@ def test_blank_required_vars_error():
 @pytest.mark.parametrize("env", [
     {"PORT": "0"}, {"PORT": "70000"}, {"PORT": "x"},
     {"APP_SETTLE_TIMEOUT_S": "-1"}, {"APP_SETTLE_TIMEOUT_S": "nan"},
-    {"APP_SETTLE_TIMEOUT_S": "inf"},
+    {"APP_SETTLE_TIMEOUT_S": "inf"}, {"APP_SETTLE_TIMEOUT_S": "6"}, {"APP_SETTLE_TIMEOUT_S": "5.01"},
 ])
 def test_bad_numbers(env):
     with pytest.raises(TvError):
         load_config({**BASE, **env}, need_token=True)
+
+
+def test_settle_timeout_up_to_five_seconds():
+    assert load_config({**BASE, "APP_SETTLE_TIMEOUT_S": "5"}, need_token=True).app_settle_timeout_s == 5.0
+    with pytest.raises(TvError, match="APP_SETTLE_TIMEOUT_S"):
+        load_config({**BASE, "APP_SETTLE_TIMEOUT_S": "6"}, need_token=True)

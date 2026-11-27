@@ -18,6 +18,7 @@ FORBIDDEN_PACKAGES = (
 )
 YOUTUBE_LINK_STYLE = "https"
 APP_SETTLE_TIMEOUT_S = "1.0"
+MAX_APP_SETTLE_TIMEOUT_S = 5.0  # it holds the lock after keys that may change the screen
 
 LAMPA_SETTLE_S = 1.5
 YOUTUBE_STYLES = ("https", "scheme")
@@ -68,8 +69,8 @@ def load_config(env: Mapping[str, str], *, need_token: bool) -> Config:
         if p.strip()
     ) or frozenset(FORBIDDEN_PACKAGES.split(","))
     settle = _number(env, "APP_SETTLE_TIMEOUT_S", APP_SETTLE_TIMEOUT_S, float)
-    if not math.isfinite(settle) or settle < 0:
-        raise TvError("APP_SETTLE_TIMEOUT_S должен быть конечным числом >= 0")
+    if not math.isfinite(settle) or not 0 <= settle <= MAX_APP_SETTLE_TIMEOUT_S:
+        raise TvError(f"APP_SETTLE_TIMEOUT_S должен быть числом от 0 до {MAX_APP_SETTLE_TIMEOUT_S:g}")
     port = _number(env, "PORT", "8000", int)
     if not 1 <= port <= 65535:
         raise TvError("PORT должен быть в диапазоне 1-65535")

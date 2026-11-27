@@ -46,6 +46,7 @@ EMPTY_QUERY = "пустой поисковый запрос"
 YOUTUBE_ONE_OF = "нужно ровно одно: query или url"
 LAMPA_SELECT_ONE_OF = "нужно ровно одно: text или index"
 PRESS_TOO_MANY = "за один вызов — не больше 60 нажатий"
+PRESS_TOO_LONG = "вызов длился дольше минуты — остановился"
 BAD_NOW = "мост прислал непонятное состояние плеера"
 
 # Command line

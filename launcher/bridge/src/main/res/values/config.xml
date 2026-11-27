@@ -7,6 +7,9 @@
 <resources>
     <string name="app_name" translatable="false">Home Bridge</string>
 
+    <!-- Lampa on the stick: its plugin reports what plays, see LampaNow. -->
+    <string name="lampa_package" translatable="false">top.rootu.lampa</string>
+
     <string-array name="watched_apps">
         <item>org.smarttube.beta</item>
         <item>com.teamsmart.videomanager.tv</item>

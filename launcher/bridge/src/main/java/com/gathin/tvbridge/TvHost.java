@@ -110,6 +110,14 @@ final class TvHost implements PhoneSession.Host {
 
     @Override
     public boolean control(String action, long ms) {
+        NowState shown = now.current();
+        if (ctx.getString(R.string.lampa_package).equals(shown.app)) {
+            LampaHub hub = MediaWatchService.lampaHub();
+            JSONObject cmd = hub != null ? LampaNow.command(action, ms) : null;
+            if (cmd == null) return false;
+            hub.enqueue(cmd);
+            return true;
+        }
         MediaController c = now.currentController();
         if (c == null) return false;
         MediaController.TransportControls tc = c.getTransportControls();

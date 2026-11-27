@@ -92,13 +92,15 @@ public class MediaWatchService extends NotificationListenerService {
     }
 
     /** The hub's change callback; runs on any thread. */
-    private static void lampaChanged() {
+    private void lampaChanged() {
+        NowSource now = nowSource;
+        if (now != null) now.lampaChanged();
         CompanionServer server = CompanionServer.running();
         if (server != null) server.lampaChanged();
     }
 
     private void startLampa() {
-        LampaHub hub = new LampaHub(SystemClock::elapsedRealtime, MediaWatchService::lampaChanged);
+        LampaHub hub = new LampaHub(SystemClock::elapsedRealtime, this::lampaChanged);
         try (InputStream in = getAssets().open("plugin.js")) {
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             byte[] chunk = new byte[8192];

@@ -62,3 +62,25 @@ def test_check_ok(url):
 def test_check_rejected(url):
     with pytest.raises(TvError):
         check_link(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.com\\@youtube.com/",
+        "https://user@youtube.com/x",
+        "https://youtube.com:8443/x",
+        "https://www.youtube.com/a b",
+        "https://www.youtube.com/a\nb",
+        "https://youtube.com:abc/",
+    ],
+)
+def test_check_rejects_tricks(url):
+    with pytest.raises(TvError):
+        check_link(url)
+
+
+def test_check_normalizes():
+    assert check_link("HTTPS://WWW.YouTube.com/watch?v=x#t") == (
+        "https://www.youtube.com/watch?v=x#t"
+    )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,8 +38,14 @@ class Config:
     port: int
 
 
+def _get(env: Mapping[str, str], name: str, default: str) -> str:
+    """Blank or whitespace-only values count as unset."""
+    value = (env.get(name) or "").strip()
+    return value or default
+
+
 def _number(env: Mapping[str, str], name: str, default: str, cast):
-    raw = env.get(name, default)
+    raw = _get(env, name, default)
     try:
         return cast(raw)
     except ValueError:
@@ -46,32 +53,36 @@ def _number(env: Mapping[str, str], name: str, default: str, cast):
 
 
 def load_config(env: Mapping[str, str], *, need_token: bool) -> Config:
-    tv_host = (env.get("TV_HOST") or "").strip()
+    tv_host = _get(env, "TV_HOST", "")
     if not tv_host:
         raise TvError("не задана переменная TV_HOST")
-    token = (env.get("MCP_TOKEN") or "").strip() or None
+    token = _get(env, "MCP_TOKEN", "") or None
     if need_token and token is None:
         raise TvError("не задана переменная MCP_TOKEN")
-    style = env.get("YOUTUBE_LINK_STYLE", YOUTUBE_LINK_STYLE).strip()
+    style = _get(env, "YOUTUBE_LINK_STYLE", YOUTUBE_LINK_STYLE)
     if style not in YOUTUBE_STYLES:
         raise TvError("YOUTUBE_LINK_STYLE должен быть https или scheme")
     packages = frozenset(
         p.strip()
-        for p in env.get("FORBIDDEN_PACKAGES", FORBIDDEN_PACKAGES).split(",")
+        for p in _get(env, "FORBIDDEN_PACKAGES", FORBIDDEN_PACKAGES).split(",")
         if p.strip()
-    )
+    ) or frozenset(FORBIDDEN_PACKAGES.split(","))
+    settle = _number(env, "APP_SETTLE_TIMEOUT_S", APP_SETTLE_TIMEOUT_S, float)
+    if not math.isfinite(settle) or settle < 0:
+        raise TvError("APP_SETTLE_TIMEOUT_S должен быть конечным числом >= 0")
+    port = _number(env, "PORT", "8000", int)
+    if not 1 <= port <= 65535:
+        raise TvError("PORT должен быть в диапазоне 1-65535")
     return Config(
         tv_host=tv_host,
         token=token,
-        state_dir=Path(env.get("STATE_DIR", "/state")),
-        client_name=env.get("CLIENT_NAME", "home-ai (NAS)"),
+        state_dir=Path(_get(env, "STATE_DIR", "/state")),
+        client_name=_get(env, "CLIENT_NAME", "home-ai (NAS)"),
         forbidden_packages=packages,
-        lampa_package=env.get("LAMPA_PACKAGE", LAMPA_PACKAGE),
+        lampa_package=_get(env, "LAMPA_PACKAGE", LAMPA_PACKAGE),
         youtube_link_style=style,
-        app_settle_timeout_s=_number(
-            env, "APP_SETTLE_TIMEOUT_S", APP_SETTLE_TIMEOUT_S, float
-        ),
+        app_settle_timeout_s=settle,
         lampa_settle_s=LAMPA_SETTLE_S,
-        host=env.get("HOST", "0.0.0.0"),
-        port=_number(env, "PORT", "8000", int),
+        host=_get(env, "HOST", "0.0.0.0"),
+        port=port,
     )

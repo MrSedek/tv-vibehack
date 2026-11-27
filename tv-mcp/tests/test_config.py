@@ -40,3 +40,34 @@ def test_forbidden_packages_parsed():
 def test_bad_youtube_style():
     with pytest.raises(TvError):
         load_config({**BASE, "YOUTUBE_LINK_STYLE": "ftp"}, need_token=True)
+
+
+def test_blank_values_fall_back_to_defaults():
+    blank = {k: "  " for k in (
+        "FORBIDDEN_PACKAGES", "LAMPA_PACKAGE", "STATE_DIR", "CLIENT_NAME",
+        "HOST", "PORT", "APP_SETTLE_TIMEOUT_S", "YOUTUBE_LINK_STYLE")}
+    blank["FORBIDDEN_PACKAGES"] = ""
+    c = load_config({**BASE, **blank}, need_token=True)
+    assert "com.android.vending" in c.forbidden_packages
+    assert c.lampa_package == "top.rootu.lampa"
+    assert c.state_dir == Path("/state")
+    assert c.port == 8000 and c.host == "0.0.0.0"
+    assert c.app_settle_timeout_s == 1.0
+    assert c.youtube_link_style == "https"
+
+
+def test_blank_required_vars_error():
+    with pytest.raises(TvError, match="TV_HOST"):
+        load_config({"TV_HOST": " ", "MCP_TOKEN": "t"}, need_token=True)
+    with pytest.raises(TvError, match="MCP_TOKEN"):
+        load_config({"TV_HOST": "h", "MCP_TOKEN": ""}, need_token=True)
+
+
+@pytest.mark.parametrize("env", [
+    {"PORT": "0"}, {"PORT": "70000"}, {"PORT": "x"},
+    {"APP_SETTLE_TIMEOUT_S": "-1"}, {"APP_SETTLE_TIMEOUT_S": "nan"},
+    {"APP_SETTLE_TIMEOUT_S": "inf"},
+])
+def test_bad_numbers(env):
+    with pytest.raises(TvError):
+        load_config({**BASE, **env}, need_token=True)

@@ -1,6 +1,6 @@
 """Safe YouTube links."""
 
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus, urlparse, urlunparse
 
 from .errors import TvError
 
@@ -19,7 +19,22 @@ def search_link(query: str, *, play: bool, style: str) -> str:
 
 
 def check_link(url: str) -> str:
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or parsed.hostname not in YOUTUBE_HOSTS:
+    """Validate a YouTube link and return it rebuilt from its parsed parts."""
+    if any(c == "\\" or c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
         raise TvError("разрешены только ссылки YouTube")
-    return url
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError:
+        raise TvError("разрешены только ссылки YouTube") from None
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme not in ("http", "https")
+        or host not in YOUTUBE_HOSTS
+        or "@" in parsed.netloc
+        or port is not None
+    ):
+        raise TvError("разрешены только ссылки YouTube")
+    return urlunparse(
+        (parsed.scheme, host, parsed.path, parsed.params, parsed.query, parsed.fragment)
+    )

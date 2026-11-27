@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from pathlib import Path
 from typing import Callable
 
 from androidtvremote2 import AndroidTVRemote, CannotConnect, ConnectionClosed, InvalidAuth
 
 from .errors import NEED_PAIR_REMOTE, STICK_OFFLINE, TvError
+
+log = logging.getLogger(__name__)
 
 RETRY_MIN = 1.0  # first pause between connection attempts, seconds
 RETRY_MAX = 30.0
@@ -27,14 +30,18 @@ class RemoteLink:
         self._remote = None
         self._task: asyncio.Task | None = None
         self._waiters: set[asyncio.Future] = set()
+        self._needs_pair = False
         self.available = False
         self.is_on: bool | None = None
         self.current_app: str | None = None
         self.volume: dict | None = None
 
     async def start(self) -> None:
+        await self.stop()  # a repeated start must not orphan the earlier retry task or connection
+        self._needs_pair = False
         self._remote = r = _build(self._factory, self._host, self._state_dir, self._name)
         if await r.async_generate_cert_if_missing():
+            r.disconnect()
             raise TvError(NEED_PAIR_REMOTE)
         r.add_is_on_updated_callback(self._set_is_on)
         r.add_current_app_updated_callback(self._set_app)
@@ -43,10 +50,14 @@ class RemoteLink:
         try:
             await r.async_connect()
         except InvalidAuth:
+            r.disconnect()
             raise TvError(NEED_PAIR_REMOTE) from None
         except (CannotConnect, ConnectionClosed):
             self._task = asyncio.create_task(self._retry())
             return
+        except BaseException:
+            r.disconnect()
+            raise
         self._connected()
 
     async def stop(self) -> None:
@@ -67,6 +78,7 @@ class RemoteLink:
 
     def _invalid_auth(self) -> None:
         self.available = False
+        self._needs_pair = True
 
     async def _retry(self) -> None:
         delay = RETRY_MIN
@@ -78,7 +90,12 @@ class RemoteLink:
                 delay = min(delay * 2, RETRY_MAX)
                 continue
             except InvalidAuth:
+                self._needs_pair = True
                 return
+            except Exception:
+                log.exception("unexpected error while connecting to the Remote service")
+                delay = min(delay * 2, RETRY_MAX)
+                continue
             self._connected()
             return
 
@@ -98,25 +115,39 @@ class RemoteLink:
                 fut.set_result(value)
 
     def _need_online(self) -> None:
+        if self._needs_pair:
+            raise TvError(NEED_PAIR_REMOTE)
         if not self.available:
             raise TvError(STICK_OFFLINE)
 
+    def _send(self, fn, *args) -> None:
+        # `available` flips only when the library notices the drop, so a send can still hit a dead link.
+        try:
+            fn(*args)
+        except ConnectionClosed:
+            raise TvError(STICK_OFFLINE) from None
+
     async def press(self, key: str, *, long: bool = False) -> None:
         self._need_online()
+        send = self._remote.send_key_command
         if not long:
-            self._remote.send_key_command(key, "SHORT")
+            self._send(send, key, "SHORT")
             return
-        self._remote.send_key_command(key, "START_LONG")
-        await asyncio.sleep(LONG_PRESS_SECONDS)
-        self._remote.send_key_command(key, "END_LONG")
+        self._send(send, key, "START_LONG")
+        try:
+            await asyncio.sleep(LONG_PRESS_SECONDS)
+        finally:
+            # Always release the key, even when cancelled mid-hold.
+            with contextlib.suppress(ConnectionClosed):
+                send(key, "END_LONG")
 
     def type_text(self, text: str) -> None:
         self._need_online()
-        self._remote.send_text(text)
+        self._send(self._remote.send_text, text)
 
     def open_link(self, link: str) -> None:
         self._need_online()
-        self._remote.send_launch_app_command(link)
+        self._send(self._remote.send_launch_app_command, link)
 
     async def wait_app_change(self, previous: str | None, timeout: float) -> str | None:
         """The foreground app once it differs from `previous`; None when it doesn't within `timeout`."""
@@ -140,13 +171,15 @@ class RemoteLink:
 async def pair_remote(host: str, state_dir: Path, name: str, read_code: Callable[[], str], *,
                       factory=AndroidTVRemote) -> None:
     r = _build(factory, host, state_dir, name)
-    await r.async_generate_cert_if_missing()
     try:
-        await r.async_connect()
-    except InvalidAuth:
-        pass
-    else:
-        r.disconnect()  # already paired
-        return
-    await r.async_start_pairing()
-    await r.async_finish_pairing(read_code().strip())
+        await r.async_generate_cert_if_missing()
+        try:
+            await r.async_connect()
+        except InvalidAuth:
+            pass
+        else:
+            return  # already paired
+        await r.async_start_pairing()
+        await r.async_finish_pairing(read_code().strip())
+    finally:
+        r.disconnect()

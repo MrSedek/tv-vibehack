@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from androidtvremote2 import CannotConnect, InvalidAuth
+from androidtvremote2 import CannotConnect, ConnectionClosed, InvalidAuth
 
 from tvmcp import remote as remote_mod
 from tvmcp.errors import NEED_PAIR_REMOTE, STICK_OFFLINE, TvError
@@ -142,16 +142,89 @@ async def test_cannot_connect_then_success(tmp_path, monkeypatch):
     await link.stop()
 
 
-async def test_stop_cancels_retry_and_invalid_auth_goes_offline(tmp_path, monkeypatch):
-    monkeypatch.setattr(remote_mod, "RETRY_MIN", 5)
-    link, made = make(tmp_path, lambda f: f.connect_results.append(CannotConnect()))
+async def test_stop_cancels_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(remote_mod, "RETRY_MIN", 0.01)
+    link, made = make(tmp_path, lambda f: f.connect_results.extend([CannotConnect()] * 1000))
     await link.start()
+    await asyncio.sleep(0.05)
     await link.stop()
-    assert link._task is None or link._task.done()
-    link2, made2 = make(tmp_path)
-    await link2.start()
-    made2[0].invalid_auth_callback()
-    assert not link2.available
+    calls = made[0].connect_calls
+    assert calls >= 1 and made[0].disconnected
+    await asyncio.sleep(0.05)
+    assert made[0].connect_calls == calls
+
+
+async def test_invalid_auth_callback_goes_offline_and_needs_pair(tmp_path):
+    link, made = make(tmp_path)
+    await link.start()
+    made[0].invalid_auth_callback()
+    assert not link.available
+    with pytest.raises(TvError, match=NEED_PAIR_REMOTE):
+        await link.press("HOME")
+
+
+async def test_background_invalid_auth_needs_pair(tmp_path, monkeypatch):
+    monkeypatch.setattr(remote_mod, "RETRY_MIN", 0.01)
+    link, made = make(tmp_path, lambda f: f.connect_results.extend([CannotConnect(), InvalidAuth()]))
+    await link.start()
+    await asyncio.sleep(0.1)
+    with pytest.raises(TvError, match=NEED_PAIR_REMOTE):
+        await link.press("HOME")
+
+
+async def test_retry_survives_unexpected_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(remote_mod, "RETRY_MIN", 0.01)
+    monkeypatch.setattr(remote_mod, "RETRY_MAX", 0.02)
+    link, made = make(tmp_path, lambda f: f.connect_results.extend([CannotConnect(), OSError("boom"), ValueError("x")]))
+    await link.start()
+    for _ in range(100):
+        if link.available:
+            break
+        await asyncio.sleep(0.01)
+    assert link.available and made[0].connect_calls == 4
+    await link.stop()
+
+
+async def test_send_connection_closed_is_stick_offline(tmp_path):
+    link, made = make(tmp_path)
+    await link.start()
+    made[0].send_error = ConnectionClosed("gone")
+    with pytest.raises(TvError, match=STICK_OFFLINE):
+        await link.press("HOME")
+    with pytest.raises(TvError, match=STICK_OFFLINE):
+        await link.press("HOME", long=True)
+    with pytest.raises(TvError, match=STICK_OFFLINE):
+        link.type_text("a")
+    with pytest.raises(TvError, match=STICK_OFFLINE):
+        link.open_link("b")
+
+
+async def test_cancelled_long_press_releases_key(tmp_path):
+    link, made = make(tmp_path)
+    await link.start()
+    task = asyncio.create_task(link.press("DPAD_CENTER", long=True))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert made[0].sent == [("key", "DPAD_CENTER", "START_LONG"), ("key", "DPAD_CENTER", "END_LONG")]
+
+
+async def test_restart_does_not_orphan_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(remote_mod, "RETRY_MIN", 0.01)
+    link, made = make(tmp_path, lambda f: f.connect_results.extend([CannotConnect()] * 1000))
+    await link.start()
+    first = link._task
+    await link.start()
+    assert first.cancelled() and link._task is not first
+    await link.stop()
+
+
+async def test_start_error_paths_disconnect(tmp_path):
+    link, made = make(tmp_path, lambda f: f.connect_results.append(InvalidAuth()))
+    with pytest.raises(TvError):
+        await link.start()
+    assert made[0].disconnected
 
 
 async def test_pair_remote(tmp_path):
@@ -165,6 +238,21 @@ async def test_pair_remote(tmp_path):
 
     await pair_remote("10.0.0.5", tmp_path, "tv-mcp", lambda: "1234", factory=factory)
     assert made[0].pairing_started and made[0].pairing_code == "1234"
+    assert made[0].disconnected
+
+
+async def test_pair_remote_disconnects_on_failure(tmp_path):
+    def factory(*a, **kw):
+        fake = FakeAndroidTVRemote(*a, **kw)
+        fake.connect_results.append(InvalidAuth())
+        fake.finish_error = InvalidAuth()
+        made.append(fake)
+        return fake
+
+    made = []
+    with pytest.raises(InvalidAuth):
+        await pair_remote("10.0.0.5", tmp_path, "tv-mcp", lambda: "9", factory=factory)
+    assert made[0].disconnected
 
 
 async def test_pair_remote_already_paired(tmp_path):

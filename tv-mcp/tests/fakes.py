@@ -166,6 +166,8 @@ class FakeAndroidTVRemote:
         self.reconnecting = 0
         self.invalid_auth_callback = None
         self.disconnected = False
+        self.connected = False
+        self.send_error = None
         self.sent: list = []
         self.pairing_started = False
         self.pairing_code = None
@@ -210,8 +212,11 @@ class FakeAndroidTVRemote:
         self.connect_calls += 1
         if self.connect_results:
             raise self.connect_results.pop(0)
+        self.connected = True
 
     def keep_reconnecting(self, invalid_auth_callback=None):
+        if not self.connected:  # the real library's reconnect task needs a prior connection
+            raise AttributeError("keep_reconnecting before a successful connect")
         self.reconnecting += 1
         self.invalid_auth_callback = invalid_auth_callback
 
@@ -219,12 +224,18 @@ class FakeAndroidTVRemote:
         self.disconnected = True
 
     def send_key_command(self, key, direction="SHORT"):
+        if self.send_error:
+            raise self.send_error
         self.sent.append(("key", key, direction))
 
     def send_text(self, text):
+        if self.send_error:
+            raise self.send_error
         self.sent.append(("text", text))
 
     def send_launch_app_command(self, link):
+        if self.send_error:
+            raise self.send_error
         self.sent.append(("link", link))
 
     async def async_start_pairing(self):

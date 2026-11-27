@@ -10,6 +10,7 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
 import android.util.Log;
@@ -131,6 +132,18 @@ final class NowSource {
                 Arrays.asList("pause", "skip"), keyPlayers.stateChangedAt(), true);
     }
 
+    /**
+     * The app a session stands for: its package, except for the bridge's own sessions, which name the
+     * app they speak for (Lampa's, see {@link LampaMirror}), so the phone shows and opens that app.
+     */
+    private String appOf(MediaController c) {
+        String pkg = c.getPackageName();
+        if (!pkg.equals(ctx.getPackageName())) return pkg;
+        Bundle extras = c.getExtras();
+        String app = extras != null ? extras.getString(LampaMirror.EXTRA_APP) : null;
+        return app != null ? app : pkg;
+    }
+
     private String label(String pkg) {
         String label = labels.get(pkg);
         if (label != null) return label;
@@ -220,7 +233,7 @@ final class NowSource {
         /** What the phone would show for this session, or null when it isn't playing, paused or loading. */
         NowState snapshot() {
             if (state == null) return null;
-            String pkg = controller.getPackageName();
+            String pkg = appOf(controller);
             String title = null, subtitle = null, mediaId = null;
             long dur = 0;
             if (metadata != null) {

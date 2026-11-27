@@ -66,6 +66,7 @@ public class MediaWatchService extends NotificationListenerService {
         }
         JellyfinSync.get(this).start();
         if (CompanionServer.enabled(this)) CompanionServer.start(this, nowSource);
+        LampaRemote.start(this, handler);
     }
 
     @Override
@@ -74,6 +75,7 @@ public class MediaWatchService extends NotificationListenerService {
         for (Tracked t : tracked.values()) t.end();
         tracked.clear();
         CompanionServer.stop();
+        LampaRemote.stop();
         if (nowSource != null) nowSource.release();
         nowSource = null;
         JellyfinSync.get(this).stop();

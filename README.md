@@ -39,7 +39,7 @@ step with screenshots from the TV. If you'd rather do it by hand, the pieces are
 | [`tools/b64push.py`](tools/b64push.py) | Uploads larger files (APKs) as base64 chunks with an md5 check. |
 | [`tools/disable.sh`](tools/disable.sh), [`tools/restore.sh`](tools/restore.sh) | Apply or undo a debloat list. |
 | [`examples/`](examples/) | Per-TV debloat lists. Add yours, see [CONTRIBUTING.md](CONTRIBUTING.md). |
-| [`lampa-remote/`](lampa-remote/) | See what Lampa plays and control it from a phone or over HTTP: a Lampa plugin plus a tiny server for a NAS or any always-on box. |
+| [`lampa-remote/`](lampa-remote/) | See what Lampa plays and control it from a phone or over HTTP: a Lampa plugin plus a tiny server for a NAS or any always-on box; on the stick the bridge serves it and shows Lampa as a media session. |
 
 ## The launcher
 
@@ -265,6 +265,13 @@ Pause, Fast Forward and Rewind move it 10 s), not through the bridge: from a tap
 HDrezka pausing took 0.14 s, and the card follows within 0.02 s of that (2026-10-19). Other players
 like it are listed as `key_players` in the bridge's
 [`config.xml`](launcher/bridge/src/main/res/values/config.xml).
+
+Lampa (`top.rootu.lampa`) plays in a WebView and has no media session either, but it has a plugin
+API, so with the [`lampa-remote`](lampa-remote/) plugin it does better than HDrezka: the plugin
+reports the title, season and episode, position and length to the bridge on the stick
+(`http://127.0.0.1:8765/plugin.js`), and the bridge publishes them as a media session that stands
+for Lampa. The card then shows "Ганнибал · Сезон 1 · Серия 2" with a progress bar, and pause, seek
+and next/previous episode go back through the plugin into Lampa's player. Not yet timed on the TV.
 
 **Remote.** A touchpad (swipe for the arrows, tap for OK, long press for a long OK), Back, Home,
 volume, mute, power, and the phone's keyboard for the TV's text fields. A swipe or a button press

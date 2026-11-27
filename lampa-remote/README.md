@@ -14,6 +14,24 @@ TV (Lampa + plugin)  ──reports state, long-polls for commands──▶  serv
 The TV only makes outgoing requests, so nothing has to be opened on the TV. The server is one
 Python file with no dependencies; run it on anything that stays on: a NAS, a Raspberry Pi, a Mac.
 
+## On a stick with the bridge: no server needed
+
+The launcher's bridge app ([`launcher/bridge`](../launcher/bridge/)) speaks the same protocol on
+the stick itself, on loopback only. Add the plugin in Lampa as
+
+```
+http://127.0.0.1:8765/plugin.js
+```
+
+(remove a NAS plugin URL if you had one: only the first plugin loaded runs). The bridge then
+publishes what Lampa plays as a media session that stands for Lampa, so the phone companion's Now
+Bar card, the Google TV app and Android itself see the title, episode and progress, and their
+pause, seek and next/previous episode reach Lampa's player through the plugin. Port and app are in
+the bridge's [`config.xml`](../launcher/bridge/src/main/res/values/config.xml) (`lampa_port`,
+`lampa_package`); `lampa_lan` also opens the port to the home network for curl and the phone page
+below. The plugin and the phone page live in [`web/`](web/), which the bridge packs as its assets
+and `server.py` serves from disk, so both always hand out the same plugin.
+
 ## Run the server
 
 **NAS or anything with Docker** (Synology Container Manager, Unraid, TrueNAS, Portainer...):
@@ -108,6 +126,10 @@ No authentication: anyone on your Wi-Fi can use it. Don't forward the port to th
 python3 -m unittest discover -s lampa-remote/tests
 node --test lampa-remote/tests/test_plugin.mjs
 ```
+
+The bridge's side is in its unit tests (`LampaHttpServerTest`, `LampaNowTest`, run with the
+bridge's other tests). `LAMPA_REMOTE_URL=http://127.0.0.1:<port>` points the Node test at a server
+that is already running, such as the bridge's `LampaHttpServer` started off the TV.
 
 The Node test runs the real server and the real plugin inside a fake Lampa, so it covers the
 protocol end to end, but not Lampa itself: the Lampa calls the plugin relies on

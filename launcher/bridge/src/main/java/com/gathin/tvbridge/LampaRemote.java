@@ -45,7 +45,10 @@ final class LampaRemote {
         // Bind off the main thread: the listener's callbacks run there.
         new Thread(() -> {
             try {
-                server.start(lan ? null : InetAddress.getLoopbackAddress(), port);
+                // 127.0.0.1 itself, as in the plugin URL: on Android getLoopbackAddress() can be ::1,
+                // and a socket on ::1 doesn't take connections to 127.0.0.1.
+                InetAddress loopback = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
+                server.start(lan ? null : loopback, port);
             } catch (IOException e) {
                 Log.w(TAG, "lampa-remote: can't listen on " + port, e);
             }

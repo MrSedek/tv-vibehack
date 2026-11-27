@@ -123,7 +123,7 @@ What each gives, as tested on a Xiaomi TV Stick 4K:
 | SmartTube | Title, channel, thumbnail, progress | Reopens the video at the saved second |
 | VK Video | Progress only; its banner stands in for the thumbnail | Opens VK, which shows its own "continue" row |
 | Jellyfin | Films and episodes from the server's Resume and Next up lists, with artwork and progress from every device | Opens the item's page in the Jellyfin app |
-| Lampa | The title and episode Lampa reports; a finished episode keeps the series on the shelf | Opens the card in Lampa (see [Lampa in the bridge](#lampa-in-the-bridge)) |
+| Lampa | The title and episode Lampa reports; a finished episode keeps the series on the shelf | Opens the card in Lampa when Lampa gave the card's TMDB id, otherwise just Lampa (see [Lampa in the bridge](#lampa-in-the-bridge)) |
 | HDrezka (AstroApps) | Nothing: no media session at all (the phone still shows and drives it, see below) | — |
 
 **Jellyfin** needs the server address and an API key (Dashboard → API Keys), handed to the bridge
@@ -150,7 +150,8 @@ http://127.0.0.1:8765/plugin.js
 
 Lampa then shows up as "now playing" for the phone companion: the Now Bar card has the title,
 episode and progress, pause, ±10 s and next/previous episode. It stays on the continue-watching
-shelf too: a finished series episode keeps the series, and selecting it opens the card in Lampa.
+shelf too: a finished series episode keeps the series, and selecting it opens the card in Lampa
+(when Lampa gave the card's TMDB id; otherwise it just opens Lampa).
 The bridge also answers Lampa commands over its TLS protocol (`lampa`, `lampa_state`; `ctl close`
 closes the player), which is what [tv-mcp](#mcp-server) uses.
 
@@ -347,9 +348,13 @@ docker run -d --name tv-mcp --restart unless-stopped -e TV_HOST=192.168.1.50 -e 
 ```
 
 Everything except `GET /health` needs `Authorization: Bearer <MCP_TOKEN>`. Never publish the port
-to the internet: put it behind a gateway that authenticates. System settings, the Play Store,
-package installers and Lampa's settings are off limits; the setup, pairing and the full list of
-tools and settings are in [`tv-mcp/README.md`](tv-mcp/README.md).
+to the internet: put it behind a gateway that authenticates, and when the gateway shares the
+container's Docker network, don't publish the port at all. System settings, the Play Store and
+package installers can't be opened. On them and in Lampa's settings only BACK and HOME work; on an
+unknown screen, or in Lampa while its plugin is offline, media keys, BACK and HOME. A long press
+works only for OK. The setup, pairing (restart the server after `pair-remote`, and after
+`pair-bridge` when the bridge reported a pairing or certificate problem) and the full list of tools
+and settings are in [`tv-mcp/README.md`](tv-mcp/README.md).
 
 ## Talking to the TV by hand
 

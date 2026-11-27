@@ -11,18 +11,27 @@ continue-watching shelf, Lampa). Meant for Docker on a NAS behind a gateway.
 |---|---|
 | `tv_status` | What the stick reports: links, what is playing, TV on or off |
 | `tv_power` | Turn the TV on or off |
-| `tv_press` | Press remote keys (at most 60 presses and 60 s per call) |
-| `tv_type` | Type text into the focused field |
+| `tv_press` | Press remote keys (at most 60 presses and 60 s per call; long press only for OK) |
+| `tv_type` | Type text into the focused field (no line breaks: `enter` presses Enter) |
 | `tv_volume` | Volume up, down, mute |
 | `tv_apps`, `tv_open_app` | List the TV's apps; open one by package |
-| `tv_media` | Play, pause, seek, skip, next, previous, close the player |
-| `tv_continue_list`, `tv_continue` | The launcher's continue-watching shelf; reopen an item |
+| `tv_media` | Play, pause, seek, skip, next, previous; close Lampa's player |
+| `tv_continue_list`, `tv_continue` | The launcher's continue-watching shelf; reopen an item that is on it. A Lampa item opens its card only when Lampa gave the card's TMDB id, otherwise just Lampa |
 | `youtube` | Open a YouTube search or a link |
 | `lampa_search`, `lampa_screen`, `lampa_select`, `lampa_nav` | Search Lampa, read its screen, pick an item, move around |
 
-Safety: system settings, the Play Store, package installers and Lampa's settings are off limits.
-When the screen is unknown, only media keys, BACK and HOME work. `tv_power off` does nothing when
-the stick's screen is already off, because Power would wake it.
+Safety: system settings, the Play Store and package installers can't be opened, and every key is
+checked against the screen in front at that moment:
+
+| Screen in front | Keys that work |
+|---|---|
+| System settings, the Play Store, a package installer, Lampa's settings | BACK and HOME only |
+| Unknown, or Lampa while its plugin is offline | Media keys, BACK and HOME |
+| Anything else | All keys |
+
+Text can be typed only on screens of the last row. A long press works only for OK (`DPAD_CENTER`,
+`ENTER`): a long HOME, for one, opens a system panel. `tv_power off` does nothing when the stick's screen is
+already off, because Power would wake it.
 
 ## Development
 
@@ -54,7 +63,9 @@ docker run -it --rm -e TV_HOST=192.168.1.50 -e CLIENT_NAME="home-ai (NAS)" -v tv
 docker run -it --rm -e TV_HOST=192.168.1.50 -e CLIENT_NAME="home-ai (NAS)" -v tv-mcp-state:/state tv-mcp tvmcp pair-bridge
 ```
 
-After `pair-remote`, restart the running server or container: it reads the pairing at start.
+Restart the running server or container after `pair-remote`, and after `pair-bridge` when the
+bridge had reported a pairing or certificate problem (`tv_status` lists it in `problems`): the
+server reads the pairing at start, and it stops trying the bridge after such a problem.
 
 ## Running
 
@@ -68,8 +79,10 @@ claude mcp add --transport http tv http://127.0.0.1:8000/mcp --header "Authoriza
 
 `GET /health` is open; everything else needs `Authorization: Bearer <MCP_TOKEN>`. **Never publish
 the port to the internet**: there is one shared token and the server can press any key on the TV.
-Put it behind a gateway that authenticates. The container has no baked-in user; set one in
-compose (`user:`) that can write the state volume. The image's `HEALTHCHECK` calls `/health`.
+Put it behind a gateway that authenticates. When the gateway runs in the same Docker network, don't
+publish the port at all: drop `-p` and point the gateway at `http://tv-mcp:8000/mcp`. The container
+has no baked-in user; set one in compose (`user:`) that can write the state volume. The image's
+`HEALTHCHECK` calls `/health` on `PORT`.
 
 ## Configuration
 
@@ -86,7 +99,7 @@ Environment variables:
 | `YOUTUBE_LINK_STYLE` | `https` | `https` or `scheme` |
 | `APP_SETTLE_TIMEOUT_S` | `1.0` | Wait for the screen to settle after a key, 0 to 5 |
 | `HOST` | `0.0.0.0` | Listen address |
-| `PORT` | `8000` | Listen port |
+| `PORT` | `8000` | Listen port (the health check follows it) |
 
 Lampa reaches the bridge through its plugin, on the TV's loopback only (`127.0.0.1:8765`, see the
 root README, "Lampa in the bridge").

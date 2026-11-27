@@ -246,7 +246,7 @@ Claude (телефон) ─ Access ─ туннель ─ MetaMCP (NAS) ─ Stre
 |---|---|---|
 | `tv_status` | ТВ вкл/выкл, экран стика, приложение спереди, что играет (в Lampa — название и серия), громкость стика, связь | кэш |
 | `tv_power` | `on` / `off` (5.6) | Remote service, мост |
-| `tv_press` | клавиши (`DPAD_*`, `BACK`, `HOME`, `ENTER`, `DEL`, медиаклавиши), повтор, долгое нажатие | Remote service |
+| `tv_press` | клавиши (`DPAD_*`, `BACK`, `HOME`, `ENTER`, `DEL`, медиаклавиши), повтор, долгое нажатие — только для OK (решение по итогам ревью 2026-11-27) | Remote service |
 | `tv_type` | текст в поле с фокусом; по желанию `DEL`×N до и `ENTER` после | Remote service |
 | `tv_volume` | громкость стика (не ТВ) | Remote service |
 | `tv_apps` / `tv_open_app` | список приложений; открыть по пакету | мост `get apps`; `tvbridge://open?app=` |

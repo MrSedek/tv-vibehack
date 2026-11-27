@@ -153,3 +153,84 @@ class FakeBridgeServer:
             await self._send(w, reply)
         elif t == "get" and msg.get("what") == "bad":
             await self._send(w, {"t": "err", "code": "bad_request"})
+
+
+class FakeAndroidTVRemote:
+    """A stand-in for androidtvremote2.AndroidTVRemote: no network, scripted connect outcomes."""
+
+    def __init__(self, client_name, certfile, keyfile, host, **kwargs):
+        self.client_name, self.certfile, self.keyfile, self.host = client_name, certfile, keyfile, host
+        self.new_cert = False  # what async_generate_cert_if_missing reports
+        self.connect_results: list = []  # exceptions to raise, one per attempt; empty = success
+        self.connect_calls = 0
+        self.reconnecting = 0
+        self.invalid_auth_callback = None
+        self.disconnected = False
+        self.sent: list = []
+        self.pairing_started = False
+        self.pairing_code = None
+        self.finish_error = None
+        self.is_on = None
+        self.current_app = ""
+        self.volume_info = None
+        self._cbs: dict[str, list] = {"on": [], "app": [], "vol": [], "avail": []}
+
+    def add_is_on_updated_callback(self, cb):
+        self._cbs["on"].append(cb)
+
+    def add_current_app_updated_callback(self, cb):
+        self._cbs["app"].append(cb)
+
+    def add_volume_info_updated_callback(self, cb):
+        self._cbs["vol"].append(cb)
+
+    def add_is_available_updated_callback(self, cb):
+        self._cbs["avail"].append(cb)
+
+    # Test-side drivers for the library's push callbacks.
+    def push_is_on(self, value):
+        self.is_on = value
+        [cb(value) for cb in self._cbs["on"]]
+
+    def push_app(self, value):
+        self.current_app = value
+        [cb(value) for cb in self._cbs["app"]]
+
+    def push_volume(self, value):
+        self.volume_info = value
+        [cb(value) for cb in self._cbs["vol"]]
+
+    def push_available(self, value):
+        [cb(value) for cb in self._cbs["avail"]]
+
+    async def async_generate_cert_if_missing(self):
+        return self.new_cert
+
+    async def async_connect(self):
+        self.connect_calls += 1
+        if self.connect_results:
+            raise self.connect_results.pop(0)
+
+    def keep_reconnecting(self, invalid_auth_callback=None):
+        self.reconnecting += 1
+        self.invalid_auth_callback = invalid_auth_callback
+
+    def disconnect(self):
+        self.disconnected = True
+
+    def send_key_command(self, key, direction="SHORT"):
+        self.sent.append(("key", key, direction))
+
+    def send_text(self, text):
+        self.sent.append(("text", text))
+
+    def send_launch_app_command(self, link):
+        self.sent.append(("link", link))
+
+    async def async_start_pairing(self):
+        self.pairing_started = True
+
+    async def async_finish_pairing(self, code):
+        self.pairing_code = code
+        if self.finish_error:
+            raise self.finish_error

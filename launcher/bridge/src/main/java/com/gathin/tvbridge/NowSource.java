@@ -17,9 +17,6 @@ import android.util.Log;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -163,23 +160,24 @@ final class NowSource {
         boolean on = hub.connected() && state.optBoolean("active");
         if (!on) {
             lampaPlaying = null;
+            lampaReceivedAt = 0;
             return null;
         }
         boolean playing = state.optBoolean("playing");
         if (lampaPlaying == null || lampaPlaying != playing) {
             lampaPlaying = playing;
             lampaChangedAt = SystemClock.elapsedRealtime();
+            if (lampaReceivedAt == 0) lampaReceivedAt = lampaChangedAt;
         }
         JSONObject card = state.optJSONObject("card");
         String poster = card != null ? card.optString("poster", "") : "";
-        if (!poster.startsWith("http")) poster = "";
+        if (!ArtFetch.isHttpUrl(poster)) poster = "";
         if (!poster.equals(posterUrl)) {
             posterUrl = poster;
             posterId = null;
             if (!poster.isEmpty()) fetchPoster(poster);
         }
-        long received = lampaReceivedAt > 0 ? lampaReceivedAt : SystemClock.elapsedRealtime();
-        return LampaNow.from(state, true, ctx.getString(R.string.lampa_package), posterId, received, lampaChangedAt);
+                return LampaNow.from(state, true, ctx.getString(R.string.lampa_package), posterId, lampaReceivedAt, lampaChangedAt);
     }
 
     /** One download per poster URL, on its own thread; the result is put in the cache and the state recomputed. */
@@ -187,19 +185,11 @@ final class NowSource {
         try {
             posterIo.execute(() -> {
                 byte[] jpeg = null;
-                HttpURLConnection c = null;
                 try {
-                    c = (HttpURLConnection) new URL(url).openConnection();
-                    c.setConnectTimeout(5000);
-                    c.setReadTimeout(8000);
-                    try (InputStream in = c.getInputStream()) {
-                        Bitmap bmp = BitmapFactory.decodeStream(in);
-                        if (bmp != null) jpeg = ArtEncoder.toJpeg(bmp);
-                    }
+                    Bitmap bmp = ArtFetch.bitmap(url);
+                    if (bmp != null) jpeg = ArtEncoder.toJpeg(bmp);
                 } catch (Exception e) {
                     Log.i(TAG, "no poster from " + url + ": " + e.getMessage());
-                } finally {
-                    if (c != null) c.disconnect();
                 }
                 if (jpeg == null) return;
                 String id = art.put(jpeg);

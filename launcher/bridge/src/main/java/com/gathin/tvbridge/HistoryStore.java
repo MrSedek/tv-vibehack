@@ -118,7 +118,7 @@ final class HistoryStore {
 
     private void fetchArtIfMissing(WatchItem w) {
         File target = artFile(w.key());
-        if (target.exists() || w.artUrl == null || !w.artUrl.startsWith("http")) return;
+        if (target.exists() || w.artUrl == null || !ArtFetch.isHttpUrl(w.artUrl)) return;
         String url = w.artUrl;
         io.execute(() -> fetchArt(target, url));
     }
@@ -209,19 +209,11 @@ final class HistoryStore {
     // ---- artwork ---------------------------------------------------------------------------------
 
     private void fetchArt(File target, String url) {
-        HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(url).openConnection();
-            c.setConnectTimeout(5000);
-            c.setReadTimeout(8000);
-            try (InputStream in = c.getInputStream()) {
-                Bitmap bmp = BitmapFactory.decodeStream(in);
-                if (bmp != null) saveArt(target, bmp);
-            }
+            Bitmap bmp = ArtFetch.bitmap(url);
+            if (bmp != null) saveArt(target, bmp);
         } catch (Exception e) {
             Log.i(TAG, "no artwork from " + url + ": " + e.getMessage());
-        } finally {
-            if (c != null) c.disconnect();
         }
     }
 

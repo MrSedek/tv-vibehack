@@ -13,6 +13,10 @@ import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -46,6 +50,24 @@ public class MediaWatchService extends NotificationListenerService {
         return nowSource;
     }
 
+    /** What the Lampa plugin reports and is told; null while the listener is off. */
+    private static volatile LampaHub lampaHub;
+    private LampaHttp lampaHttp;
+    private final Runnable lampaTick = new Runnable() {
+        @Override
+        public void run() {
+            LampaHub hub = lampaHub;
+            if (hub == null) return;
+            hub.tick();
+            handler.postDelayed(this, LAMPA_TICK_MS);
+        }
+    };
+    private static final long LAMPA_TICK_MS = 5_000;
+
+    static LampaHub lampaHub() {
+        return lampaHub;
+    }
+
     @Override
     public void onListenerConnected() {
         watched = new HashSet<>(Arrays.asList(getResources().getStringArray(R.array.watched_apps)));
@@ -66,6 +88,33 @@ public class MediaWatchService extends NotificationListenerService {
         }
         JellyfinSync.get(this).start();
         if (CompanionServer.enabled(this)) CompanionServer.start(this, nowSource);
+        startLampa();
+    }
+
+    private void startLampa() {
+        // Task 7 wires the changed callback; it may run on several threads.
+        LampaHub hub = new LampaHub(SystemClock::elapsedRealtime, () -> { });
+        try (InputStream in = getAssets().open("plugin.js")) {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int n;
+            while ((n = in.read(chunk)) > 0) buf.write(chunk, 0, n);
+            LampaHttp http = new LampaHttp(hub, new String(buf.toByteArray(), StandardCharsets.UTF_8), LampaHttp.PORT);
+            http.start();
+            lampaHttp = http;
+        } catch (IOException e) {
+            Log.w(TAG, "Lampa plugin server did not start", e);
+            return;
+        }
+        lampaHub = hub;
+        handler.postDelayed(lampaTick, LAMPA_TICK_MS);
+    }
+
+    private void stopLampa() {
+        handler.removeCallbacks(lampaTick);
+        lampaHub = null;
+        if (lampaHttp != null) lampaHttp.stop();
+        lampaHttp = null;
     }
 
     @Override
@@ -74,6 +123,7 @@ public class MediaWatchService extends NotificationListenerService {
         for (Tracked t : tracked.values()) t.end();
         tracked.clear();
         CompanionServer.stop();
+        stopLampa();
         if (nowSource != null) nowSource.release();
         nowSource = null;
         JellyfinSync.get(this).stop();

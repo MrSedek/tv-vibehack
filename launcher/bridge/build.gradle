@@ -41,6 +41,10 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    sourceSets {
+        main.assets.srcDirs += "$buildDir/generated/lampa/assets"
+    }
+
     lint {
         // Sideloaded over adb, never on Google Play; targetSdk 29 keeps the package-visibility rules of
         // Android 10, which the launcher's app list and the bridge's resume intents rely on.
@@ -55,3 +59,10 @@ dependencies {
     // Android's org.json is a stub in local unit tests.
     testImplementation 'org.json:json:20240303'
 }
+
+// plugin.js has one source, lampa-remote/; the bridge serves it from its assets.
+tasks.register('copyLampaPlugin', Copy) {
+    from "$rootDir/../lampa-remote/plugin.js"
+    into "$buildDir/generated/lampa/assets"
+}
+preBuild.dependsOn 'copyLampaPlugin'

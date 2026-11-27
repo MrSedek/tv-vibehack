@@ -93,8 +93,7 @@ final class CompanionServer {
     private NowState lastSent;
     private long lastSentAt;
     private boolean nowPending;
-    /** The last Lampa state pushed (bit 0 connected, bit 1 settings); -1 before the first; guarded by this. */
-    private int lampaSent = -1;
+    private final LampaStateGate lampaGate;
 
     static synchronized void start(Context ctx, NowSource now) {
         if (instance != null) return;
@@ -141,6 +140,9 @@ final class CompanionServer {
         this.now = now;
         this.host = new TvHost(ctx, now, now.art(), this::pushTv);
         this.registry = new PhoneRegistry(prefsStore(ctx), new SecureRandom(), SystemClock::elapsedRealtime);
+        this.lampaGate = new LampaStateGate(host::lampaConnected, host::lampaSettings, (connected, settings) -> {
+            for (Client c : clients()) c.session.pushLampaState(connected, settings);
+        });
         this.awake = new KeepAwake(ctx, this::wokeUp);
         this.shelfObserver = new ContentObserver(main) {
             @Override
@@ -217,14 +219,7 @@ final class CompanionServer {
      * values differs from the last one sent.
      */
     void lampaChanged() {
-        boolean connected = host.lampaConnected();
-        boolean settings = host.lampaSettings();
-        synchronized (this) {
-            int state = (connected ? 1 : 0) | (settings ? 2 : 0);
-            if (state == lampaSent) return;
-            lampaSent = state;
-        }
-        for (Client c : clients()) c.session.pushLampaState(connected, settings);
+        lampaGate.update();
     }
 
     private void pushTv(boolean on) {

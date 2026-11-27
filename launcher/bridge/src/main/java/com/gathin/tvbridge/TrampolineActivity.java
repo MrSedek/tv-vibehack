@@ -7,6 +7,8 @@ import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.util.Log;
 
+import org.json.JSONObject;
+
 /**
  * Invisible stop for tvbridge:// links, which a phone opens through the TV's own Remote service.
  * The system starts it in the foreground, so it may open other apps; it never shows anything.
@@ -47,9 +49,19 @@ public class TrampolineActivity extends Activity {
 
     private Intent shelfItem(String key) {
         for (WatchItem w : HistoryStore.get(this).items()) {
-            if (w.key().equals(key)) return ResumeIntents.forItem(this, w);
+            if (!w.key().equals(key)) continue;
+            if (w.pkg.equals(getString(R.string.lampa_package))) return lampa(w);
+            return ResumeIntents.forItem(this, w);
         }
         return null;
+    }
+
+    /** Lampa: queue "open this card" for the plugin (it picks it up once Lampa is running), then start Lampa. */
+    private Intent lampa(WatchItem w) {
+        JSONObject command = LampaShelf.openCommand(w.mediaId);
+        LampaHub hub = MediaWatchService.lampaHub();
+        if (command != null && hub != null) hub.enqueue(command);
+        return app(w.pkg);
     }
 
     private Intent app(String pkg) {

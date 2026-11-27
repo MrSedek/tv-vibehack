@@ -13,6 +13,8 @@ import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
 import android.util.Log;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -53,6 +55,8 @@ public class MediaWatchService extends NotificationListenerService {
     /** What the Lampa plugin reports and is told; null while the listener is off. */
     private static volatile LampaHub lampaHub;
     private LampaHttp lampaHttp;
+    /** The plugin state before the latest change; only touched on the handler. */
+    private JSONObject lampaPrevious;
     private final Runnable lampaTick = new Runnable() {
         @Override
         public void run() {
@@ -93,10 +97,23 @@ public class MediaWatchService extends NotificationListenerService {
 
     /** The hub's change callback; runs on any thread. */
     private void lampaChanged() {
+        LampaHub hub = lampaHub;
+        if (hub != null) {
+            JSONObject state = hub.state();
+            handler.post(() -> lampaShelf(state));
+        }
         NowSource now = nowSource;
         if (now != null) now.lampaChanged();
         CompanionServer server = CompanionServer.running();
         if (server != null) server.lampaChanged();
+    }
+
+    /** Files Lampa's snapshots on the shelf; on the handler, which is what keeps the previous state race-free. */
+    private void lampaShelf(JSONObject state) {
+        JSONObject before = lampaPrevious;
+        lampaPrevious = state;
+        WatchItem w = LampaShelf.snapshot(before, state, getString(R.string.lampa_package), System.currentTimeMillis());
+        if (w != null) HistoryStore.get(this).record(w, null, false);
     }
 
     private void startLampa() {
@@ -120,6 +137,7 @@ public class MediaWatchService extends NotificationListenerService {
     private void stopLampa() {
         handler.removeCallbacks(lampaTick);
         lampaHub = null;
+        lampaPrevious = null;
         if (lampaHttp != null) lampaHttp.stop();
         lampaHttp = null;
     }

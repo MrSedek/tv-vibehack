@@ -185,4 +185,23 @@ public class HistoryTest {
         for (WatchItem w : h.items()) out.add(w.mediaId);
         return out;
     }
+
+    @Test
+    public void finishedSeriesEpisodeKeepsTheEntry() {
+        History h = new History();
+        h.record(item("lampa", "tmdb:tv:1", "Dark", 600_000, 2_700_000, 1));
+        WatchItem done = item("lampa", "tmdb:tv:1", "Dark", 2_690_000, 2_700_000, 2);
+        done.keepWhenFinished = true;
+        assertTrue(h.record(done));
+        assertEquals(1, h.items().size());
+        assertEquals(2_690_000, h.items().get(0).positionMs);
+    }
+
+    @Test
+    public void finishedLampaMovieIsRemoved() {
+        History h = new History();
+        h.record(item("lampa", "tmdb:movie:2", "Matrix", 600_000, 7_200_000, 1));
+        assertTrue(h.record(item("lampa", "tmdb:movie:2", "Matrix", 7_150_000, 7_200_000, 2)));
+        assertTrue(h.items().isEmpty());
+    }
 }

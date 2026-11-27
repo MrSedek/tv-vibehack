@@ -17,6 +17,8 @@ final class WatchItem {
     boolean fromServer;
     /** A ready-to-start intent (URI form) when the generic launch isn't enough to reopen the item. */
     String intentUri;
+    /** Lampa series: a finished episode stays on the shelf (History would otherwise drop it). Not stored. */
+    boolean keepWhenFinished;
 
     /** Same video in the same app means the same entry; apps that share neither id nor title keep one entry. */
     String key() {

@@ -32,7 +32,7 @@ final class History {
     boolean record(WatchItem snap) {
         String key = snap.key();
         int at = indexOf(key);
-        if (isFinished(snap.positionMs, snap.durationMs)) {
+        if (isFinished(snap.positionMs, snap.durationMs) && !snap.keepWhenFinished) {
             if (at < 0) return false;
             removedKeys.add(items.remove(at).key());
             return true;

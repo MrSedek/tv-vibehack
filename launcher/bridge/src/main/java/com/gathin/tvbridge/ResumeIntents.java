@@ -21,6 +21,11 @@ final class ResumeIntents {
      */
     static Intent forItem(Context ctx, WatchItem w) {
         PackageManager pm = ctx.getPackageManager();
+        if (w.pkg.equals(ctx.getString(R.string.lampa_package))) {
+            // Lampa opens a card through its plugin; the trampoline queues that and starts the app.
+            return new Intent(Intent.ACTION_VIEW, Uri.parse("tvbridge://open?k=" + Uri.encode(w.key())))
+                    .setPackage(ctx.getPackageName());
+        }
         if (w.intentUri != null) {
             try {
                 Intent i = Intent.parseUri(w.intentUri, Intent.URI_INTENT_SCHEME);

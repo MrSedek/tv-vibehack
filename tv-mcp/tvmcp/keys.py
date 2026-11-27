@@ -15,6 +15,9 @@ MEDIA_KEYS = frozenset(
     }
 )
 ALWAYS_ALLOWED = frozenset({"BACK", "HOME"})
+# The only keys that may be held: the launcher pins and hides tiles on a long OK, while a long HOME,
+# for one, opens a system side panel.
+LONG_KEYS = frozenset({"DPAD_CENTER", "ENTER"})
 # Keys that may change the screen: before the next key, wait for the front app to settle.
 SETTLE_KEYS = frozenset({"DPAD_CENTER", "ENTER", "BACK", "HOME"})
 PRESSABLE = NAV_KEYS | MEDIA_KEYS

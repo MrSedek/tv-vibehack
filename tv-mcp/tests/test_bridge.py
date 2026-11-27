@@ -167,6 +167,32 @@ async def test_late_lampa_reply_is_discarded(server, make_client):
     assert r["screen"]["title"] == "FRESH"
 
 
+async def test_reply_to_a_cancelled_request_is_discarded(server, make_client):
+    """A caller cancelled mid-request (the MCP call was dropped): its reply must not answer the next."""
+    c = await make_client()
+    assert await c.wait_connected(3)
+    server.lampa_delay = 0.3
+    server.lampa_replies.append({"t": "lampa", "ok": True, "screen": {"title": "STALE"}})
+    first = asyncio.create_task(c.lampa_op("nav", dir="down"))
+    await asyncio.sleep(0.1)
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    server.lampa_delay = 0.0
+    server.lampa_replies.append({"t": "lampa", "ok": True, "screen": {"title": "FRESH"}})
+    r = await c.lampa_op("screen")
+    assert r["screen"]["title"] == "FRESH"
+
+
+async def test_now_records_when_it_came(server, make_client):
+    c = await make_client()
+    assert await c.wait_connected(3)
+    assert await eventually(lambda: c.now_at is not None)
+    before = time.monotonic()
+    await server.push({"t": "now", "state": "playing", "app": "x", "pos": 5, "dur": 10, "speed": 1.0})
+    assert await eventually(lambda: c.now.get("pos") == 5)
+    assert before <= c.now_at <= time.monotonic()
+
+
 async def test_concurrent_lampa_ops_get_own_replies(server, make_client):
     c = await make_client()
     assert await c.wait_connected(3)
@@ -225,7 +251,7 @@ async def test_disconnect_fails_pending_and_clears_state(server, make_client):
     server.silent = True
     await server.stop()
     assert await eventually(lambda: not c.connected)
-    assert c.lampa is None
+    assert c.lampa is None and c.now is None and c.now_at is None
     with pytest.raises(TvError, match=BRIDGE_OFFLINE):
         await c.get_apps()
 

@@ -28,7 +28,7 @@ from .errors import (
 from .guard import LampaView
 
 PORT = 47321
-_LATE_GRACE = 10.0  # how long a late reply to a timed-out request is still dropped
+_LATE_GRACE = 10.0  # how long a late reply to a timed-out or cancelled request is still dropped
 _LINE_LIMIT = 1 << 22  # the shelf and app lists can be large
 
 
@@ -89,6 +89,8 @@ class BridgeClient:
         self._backoff = backoff
         self.connected = False
         self.now: dict | None = None
+        # time.monotonic() when `now` arrived: the bridge resends it only when the position jumps.
+        self.now_at: float | None = None
         self.tv_on: bool | None = None
         self.shelf: list[dict] = []
         self.lampa: LampaView | None = None
@@ -98,7 +100,8 @@ class BridgeClient:
         # belongs to the one request in flight (the bridge answers requests in order).
         self._lock = asyncio.Lock()
         self._inflight: tuple[str, asyncio.Future] | None = None
-        # After a client-side timeout: (kind, deadline); drop the late reply of that kind (or an err).
+        # After a client-side timeout or cancellation: (kind, deadline); drop the late reply of that
+        # kind (or an err).
         self._discard: tuple[str, float] | None = None
         self._connected_ev = asyncio.Event()
         self._stopped_ev = asyncio.Event()
@@ -186,7 +189,7 @@ class BridgeClient:
         self.connected = False
         self._connected_ev.clear()
         self._writer = None
-        self.now, self.tv_on, self.shelf, self.lampa = None, None, [], None
+        self.now, self.now_at, self.tv_on, self.shelf, self.lampa = None, None, None, [], None
         self._discard = None
         if self._inflight:
             _, fut = self._inflight
@@ -197,6 +200,7 @@ class BridgeClient:
     def _dispatch(self, t: str | None, msg: dict) -> None:
         if t == "now":
             self.now = {k: v for k, v in msg.items() if k != "t"}
+            self.now_at = time.monotonic()
             # A pushed now racing a ctl reply may answer ctl with the older state; acceptable,
             # the tool layer re-reads `now` afterwards.
             self._deliver("ctl", msg)
@@ -262,6 +266,12 @@ class BridgeClient:
             except asyncio.TimeoutError:
                 self._discard = (kind, time.monotonic() + _LATE_GRACE)
                 raise TvError(on_timeout) from None
+            except asyncio.CancelledError:
+                # The request went out (the write is synchronous): its reply must not answer the
+                # next one. Unless the reply was already in when the cancellation came.
+                if not fut.done() or fut.cancelled():
+                    self._discard = (kind, time.monotonic() + _LATE_GRACE)
+                raise
             finally:
                 if self._inflight is entry:
                     self._inflight = None

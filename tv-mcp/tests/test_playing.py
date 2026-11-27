@@ -7,7 +7,7 @@ from tvmcp.errors import (
     SKIP_TOO_FAR,
     TvError,
 )
-from tvmcp.playing import MediaAction, describe, pick_source, plan_media
+from tvmcp.playing import MediaAction, describe, pick_source, plan_media, position
 
 LAMPA = "top.rootu.lampa"
 LAMPA_NOW = {
@@ -141,3 +141,33 @@ def test_malformed_can_is_a_refusal_not_a_crash(can):
     now = {**LAMPA_NOW, "can": can}
     with pytest.raises(TvError):
         plan_media("session", "pause", None, now, LAMPA)
+
+
+@pytest.mark.parametrize(
+    "now, elapsed, expected",
+    [
+        ({**LAMPA_NOW, "speed": 1.0}, 2500, 3500),
+        ({**LAMPA_NOW, "speed": 1.0}, 10_000, 5000),  # capped at the duration
+        ({**LAMPA_NOW, "speed": 2.0}, 1000.6, 3001),
+        ({**LAMPA_NOW, "speed": 1.0, "dur": 0}, 10_000, 11_000),  # unknown duration: no cap
+        ({**LAMPA_NOW, "speed": -1.0}, 5000, 0),
+        ({**LAMPA_NOW, "speed": 1.0}, 0, 1000),
+        ({**LAMPA_NOW, "speed": 1.0, "state": "paused"}, 2500, 1000),
+        ({**LAMPA_NOW, "speed": 1.0, "state": "buffering"}, 2500, 1000),
+        (LAMPA_NOW, 2500, 1000),  # no speed: as sent
+        ({**LAMPA_NOW, "speed": "fast"}, 2500, 1000),
+        ({**LAMPA_NOW, "speed": True}, 2500, 1000),
+        ({**LAMPA_NOW, "speed": float("inf")}, 2500, 1000),
+        ({**LAMPA_NOW, "speed": 1.0, "pos": None}, 2500, None),
+        ({**KEYS_NOW, "speed": 1.0}, 2500, None),
+    ],
+)
+def test_position_runs_on_while_playing(now, elapsed, expected):
+    assert position(now, elapsed) == expected
+
+
+def test_describe_runs_the_position_on():
+    now = {**LAMPA_NOW, "speed": 1.0}
+    assert describe(now, 1500)["position_ms"] == 2500
+    assert describe(now)["position_ms"] == 1000
+    assert now["pos"] == 1000  # the bridge's data stays as it came

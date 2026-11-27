@@ -65,7 +65,8 @@ def build_server(tv: Tv) -> MCPServer:
 
     @tool(
         "tv_press",
-        "Press remote keys on the stick, in order. Each step may repeat a key or hold it (long press). "
+        "Press remote keys on the stick, in order. Each step may repeat a key or hold it (long press, "
+        "only for DPAD_CENTER and ENTER: a long OK). "
         "Do not use it for Lampa (use lampa_search, lampa_select, lampa_nav) or YouTube (use youtube). "
         "On screens the owner handles himself (system settings, the app store, Lampa's settings) only "
         "BACK and HOME work; on an unknown screen, or in Lampa while its plugin is offline, only media "
@@ -81,7 +82,8 @@ def build_server(tv: Tv) -> MCPServer:
         "tv_type",
         "Type text into the text field that has focus. Use only when a text field is surely selected "
         "(for example a search box you just opened). Optionally deletes characters first (clear) and "
-        "presses Enter after. The screen is checked again after deleting and before Enter.",
+        "presses Enter after (enter; the text itself may not hold line breaks or other control "
+        "characters). The screen is checked again after deleting and before Enter.",
     )
     async def tv_type(
         text: Annotated[str, Field(max_length=500, description="Text to type")],
@@ -141,7 +143,11 @@ def build_server(tv: Tv) -> MCPServer:
     async def tv_continue_list() -> Result:
         return {"items": await tv.continue_list()}
 
-    @tool("tv_continue", "Open an item from the continue-watching shelf by its key (see tv_continue_list).")
+    @tool(
+        "tv_continue",
+        "Open an item from the continue-watching shelf by its key; the key must be on the shelf as "
+        "tv_continue_list shows it now.",
+    )
     async def tv_continue(
         key: Annotated[str, Field(max_length=512, description="The item's key from tv_continue_list")],
     ) -> Result:
@@ -183,7 +189,7 @@ def build_server(tv: Tv) -> MCPServer:
     )
     async def lampa_select(
         text: Annotated[str | None, Field(max_length=200, description="Item text")] = None,
-        index: Annotated[int | None, Field(ge=0, le=999, description="Item index from lampa_screen")] = None,
+        index: Annotated[int | None, Field(ge=0, le=49, description="Item index from lampa_screen")] = None,
     ) -> Result:
         return await tv.lampa_select(text, index)
 

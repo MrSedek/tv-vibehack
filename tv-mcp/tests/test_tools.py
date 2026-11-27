@@ -14,6 +14,8 @@ from tvmcp.config import load_config
 from tvmcp.errors import (
     BAD_NOW,
     BAD_PACKAGE,
+    BAD_SHELF_KEY,
+    BRIDGE_CERT_CHANGED,
     BRIDGE_OFFLINE,
     FORBIDDEN_APP,
     FORBIDDEN_SCREEN,
@@ -22,13 +24,16 @@ from tvmcp.errors import (
     LAMPA_PLUGIN_OFFLINE,
     LAMPA_SELECT_ONE_OF,
     LAMPA_SETTINGS,
+    LONG_NOT_ALLOWED,
     NEED_PAIR_BRIDGE,
     NEED_PAIR_REMOTE,
     NOTHING_PLAYING,
+    NO_SHELF_KEY,
     POWER_ON,
     PRESS_TOO_LONG,
     PRESS_TOO_MANY,
     STICK_OFFLINE,
+    TEXT_CONTROL_CHARS,
     TV_ALREADY_OFF,
     TV_ALREADY_ON,
     TV_ON_NOTE,
@@ -71,6 +76,7 @@ def make_cfg(tmp_path, **over):
 def short_waits(monkeypatch):
     monkeypatch.setattr(tv_mod, "OPEN_SETTLE_S", 0.05)
     monkeypatch.setattr(tv_mod, "VOLUME_SETTLE_S", 0.0)
+    monkeypatch.setattr(tv_mod, "CTL_SETTLE_S", 0.05)
 
 
 @pytest.fixture
@@ -173,10 +179,10 @@ async def test_power_off_and_offline(rig):
 async def test_press_keys_times_long_and_names(rig):
     remote, _, server = rig
     r = await call(server, "tv_press", steps=[
-        {"key": "dpad_down", "times": 3}, {"key": "KEYCODE_BACK", "long": True}, {"key": " home "},
+        {"key": "dpad_down", "times": 3}, {"key": "KEYCODE_DPAD_CENTER", "long": True}, {"key": " home "},
     ])
     assert r == {"pressed": 5, "refused": None}
-    assert remote.sent == [("key", "DPAD_DOWN", False)] * 3 + [("key", "BACK", True), ("key", "HOME", False)]
+    assert remote.sent == [("key", "DPAD_DOWN", False)] * 3 + [("key", "DPAD_CENTER", True), ("key", "HOME", False)]
 
 
 async def test_press_unknown_key_presses_nothing(rig):
@@ -569,6 +575,7 @@ async def test_opening_holds_the_lock_until_the_new_app_is_in_front(rig, monkeyp
     monkeypatch.setattr(tv_mod, "OPEN_SETTLE_S", 1.0)
     remote, bridge, server = rig
     bridge.lampa = LampaView(connected=False, settings=False)
+    bridge.shelf = [{"key": "tmdb:tv:1399", "title": "Игра престолов"}]
     # Whatever opens, its push comes a moment later: here Lampa with its plugin not yet connected.
     remote.on_link = lambda link: asyncio.get_running_loop().call_later(
         0.05, setattr, remote, "current_app", LAMPA
@@ -623,6 +630,7 @@ async def test_lampa_offline_bridge_opens_nothing(rig):
         ("youtube", {"url": "https://youtu.be/" + "x" * 2040}),
         ("lampa_search", {"query": "q" * 201}),
         ("lampa_select", {"text": "t" * 201}),
+        ("lampa_select", {"index": 50}),  # the plugin lists at most 50 items
     ],
 )
 async def test_arguments_are_bounded(rig, tool, args):
@@ -712,6 +720,7 @@ async def test_open_waits_past_the_bridge_trampoline(rig, monkeypatch):
     monkeypatch.setattr(tv_mod, "OPEN_SETTLE_S", 1.0)
     remote, bridge, server = rig
     bridge.lampa = LampaView(connected=False, settings=False)
+    bridge.shelf = [{"key": "tmdb:tv:1399", "title": "Игра престолов"}]
 
     def on_link(link):
         later(remote, 0.01, tv_mod.BRIDGE_PACKAGE)
@@ -882,3 +891,163 @@ async def test_lampa_open_waits_past_the_bridge_trampoline(rig):
     remote.on_link = on_link
     await call(server, "lampa_search", query="Дюна")
     assert seen == [LAMPA]
+
+
+# ---- final review ------------------------------------------------------------------------------
+
+
+async def test_status_runs_a_playing_position_on(rig):
+    """The bridge resends `now` only when the position jumps: a playing one runs on since it came."""
+    _, bridge, server = rig
+    bridge.now = {**LAMPA_NOW, "speed": 1.0}
+    bridge.now_at -= 120  # two minutes ago
+    pos = (await call(server, "tv_status"))["playing"]["position_ms"]
+    assert 181000 <= pos < 182000
+    bridge.now_at -= 10_000  # long past the end: the duration caps it
+    assert (await call(server, "tv_status"))["playing"]["position_ms"] == LAMPA_NOW["dur"]
+    bridge.now = {**LAMPA_NOW, "speed": 1.0, "state": "paused"}
+    bridge.now_at -= 120
+    assert (await call(server, "tv_status"))["playing"]["position_ms"] == LAMPA_NOW["pos"]
+
+
+async def test_long_press_only_for_ok(rig):
+    remote, _, server = rig
+    r = await call(server, "tv_press", steps=[{"key": "DPAD_DOWN"}, {"key": "HOME", "long": True}, {"key": "BACK"}])
+    assert r == {"pressed": 1, "refused": LONG_NOT_ALLOWED}
+    assert remote.sent == [("key", "DPAD_DOWN", False)]
+    for key in ("BACK", "DPAD_UP", "MEDIA_PLAY_PAUSE", "DEL"):
+        r = await call(server, "tv_press", steps=[{"key": key, "long": True}])
+        assert r == {"pressed": 0, "refused": LONG_NOT_ALLOWED}
+    assert remote.keys() == ["DPAD_DOWN"]
+    r = await call(server, "tv_press", steps=[{"key": "DPAD_CENTER", "long": True}, {"key": "ENTER", "long": True}])
+    assert r == {"pressed": 2, "refused": None}
+    assert remote.sent[-2:] == [("key", "DPAD_CENTER", True), ("key", "ENTER", True)]
+    remote.current_app = SETTINGS  # where the screen refuses the key itself, that reason comes first
+    r = await call(server, "tv_press", steps=[{"key": "DPAD_CENTER", "long": True}])
+    assert r == {"pressed": 0, "refused": FORBIDDEN_SCREEN}
+    r = await call(server, "tv_press", steps=[{"key": "BACK", "long": True}])
+    assert r == {"pressed": 0, "refused": LONG_NOT_ALLOWED}
+
+
+async def test_lampa_select_takes_the_last_listed_index(rig):
+    remote, bridge, server = rig
+    remote.current_app = LAMPA
+    bridge.lampa = LampaView(connected=True, settings=False)
+    await call(server, "lampa_select", index=49)
+    assert bridge.calls == [("lampa", "select", {"index": 49})]
+
+
+@pytest.mark.parametrize("error", [NEED_PAIR_BRIDGE, BRIDGE_CERT_CHANGED], ids=["pair", "cert"])
+async def test_a_stopped_bridge_says_why(rig, error):
+    remote, bridge, server = rig
+    bridge.connected, bridge.error = False, error
+    remote.current_app = LAMPA
+    for tool, args in (
+        ("tv_media", {"action": "pause"}), ("tv_continue_list", {}), ("tv_continue", {"key": "k1"}),
+        ("tv_apps", {}), ("lampa_screen", {}), ("lampa_nav", {"direction": "up"}),
+    ):
+        with pytest.raises(ToolError, match=error):
+            await server.call_tool(tool, args)
+    bridge.error = None
+    with pytest.raises(ToolError, match=BRIDGE_OFFLINE):
+        await server.call_tool("tv_continue_list", {})
+    assert remote.sent == []
+
+
+async def test_media_in_lampa_waits_for_the_state_after_the_command(rig, monkeypatch):
+    """Lampa's plugin pauses after the bridge answered ctl with the old state: report the new one."""
+    monkeypatch.setattr(tv_mod, "CTL_SETTLE_S", 1.0)
+    _, bridge, server = rig
+    bridge.now = dict(LAMPA_NOW)
+    bridge.on_ctl = lambda action, ms: asyncio.get_running_loop().call_later(
+        0.1, setattr, bridge, "now", {**LAMPA_NOW, "state": "paused"}
+    )
+    start = time.monotonic()
+    r = await call(server, "tv_media", action="pause")
+    assert r["playing"]["state"] == "paused" and time.monotonic() - start < 0.8
+
+
+async def test_media_in_lampa_gives_up_waiting_after_a_while(rig, monkeypatch):
+    monkeypatch.setattr(tv_mod, "CTL_SETTLE_S", 0.2)
+    _, bridge, server = rig
+    bridge.now = dict(LAMPA_NOW)  # the plugin never reports back
+    start = time.monotonic()
+    r = await call(server, "tv_media", action="pause")
+    assert r["playing"]["state"] == "playing" and time.monotonic() - start >= 0.2
+
+
+async def test_media_outside_lampa_does_not_wait(rig, monkeypatch):
+    monkeypatch.setattr(tv_mod, "CTL_SETTLE_S", 1.0)
+    _, bridge, server = rig
+    bridge.now = {**LAMPA_NOW, "app": "org.smarttube", "label": "SmartTube"}
+    start = time.monotonic()
+    await call(server, "tv_media", action="pause")
+    assert time.monotonic() - start < 0.5 and bridge.calls == [("ctl", "pause", None)]
+
+
+async def test_lampa_settings_need_a_plugin_state_to_stick_to(rig):
+    """A reply with settings open while the bridge has no plugin state leaves no override behind."""
+    remote, bridge, server = rig
+    remote.current_app = LAMPA
+    bridge.lampa = None
+    bridge.lampa_replies.append({"ok": True, "screen": {"activity": "settings", "settings": True}})
+    await call(server, "lampa_screen")
+    assert (await call(server, "tv_status"))["lampa"] == {"connected": False, "settings": False}
+    bridge.lampa = LampaView(connected=True, settings=False)
+    assert (await call(server, "tv_press", steps=[{"key": "DPAD_DOWN"}]))["refused"] is None
+
+
+async def test_lampa_reply_with_settings_closed_clears_the_override(rig):
+    remote, bridge, server = rig
+    remote.current_app = LAMPA
+    bridge.lampa = LampaView(connected=True, settings=False)
+    bridge.lampa_replies.append({"ok": True, "screen": {"activity": "settings", "settings": True}})
+    await call(server, "lampa_screen")
+    assert (await call(server, "tv_press", steps=[{"key": "DPAD_DOWN"}]))["refused"] == LAMPA_SETTINGS
+    bridge.lampa_replies.append({"ok": True, "screen": {"activity": "main", "settings": False}})
+    await call(server, "lampa_screen")  # the same lampa_state: only the reply says settings closed
+    assert (await call(server, "tv_press", steps=[{"key": "DPAD_DOWN"}])) == {"pressed": 1, "refused": None}
+
+
+async def test_cancelled_open_settles_past_the_trampoline(tmp_path, monkeypatch):
+    """An open cancelled before the trampoline showed: the next call waits past it to the real app."""
+    monkeypatch.setattr(tv_mod, "OPEN_SETTLE_S", 0.6)
+    remote, bridge, server = slow_rig(tmp_path)
+    bridge.lampa = LampaView(connected=False, settings=False)
+
+    def on_link(link):
+        later(remote, 0.1, tv_mod.BRIDGE_PACKAGE)
+        later(remote, 0.25, LAMPA)
+
+    remote.on_link = on_link
+    got = await cancel_then_check(server, "tv_open_app", {"package": LAMPA}, cancel_at=0.03, key="DPAD_DOWN")
+    assert got == {"pressed": 0, "refused": LAMPA_OFFLINE_KEYS}
+    assert remote.keys() == []
+
+
+async def test_continue_refuses_keys_not_on_the_shelf(rig):
+    remote, bridge, server = rig
+    bridge.shelf = [{"key": "tmdb:tv:1399", "title": "Игра престолов"}]
+    for key in ("tmdb:tv:1", "tmdb:tv:1399 ", "k1"):
+        with pytest.raises(ToolError, match=BAD_SHELF_KEY):
+            await server.call_tool("tv_continue", {"key": key})
+    with pytest.raises(ToolError, match=NO_SHELF_KEY):
+        await server.call_tool("tv_continue", {"key": "  "})
+    bridge.connected = False  # no shelf to check against
+    with pytest.raises(ToolError, match=BRIDGE_OFFLINE):
+        await server.call_tool("tv_continue", {"key": "tmdb:tv:1399"})
+    assert remote.sent == []
+
+
+@pytest.mark.parametrize("text", ["a\nb", "a\r", "\tx", "x\x00", "\x1b[A", "x\x7f", "x\x85", "\u009b"])
+async def test_type_refuses_control_characters(rig, text):
+    remote, _, server = rig
+    with pytest.raises(ToolError, match=TEXT_CONTROL_CHARS):
+        await server.call_tool("tv_type", {"text": text, "clear": 2, "enter": True})
+    assert remote.sent == []
+
+
+async def test_type_takes_ordinary_text(rig):
+    remote, _, server = rig
+    await call(server, "tv_type", text="Интерстеллар 2014 — «ёж» 🎬")
+    assert remote.sent == [("text", "Интерстеллар 2014 — «ёж» 🎬")]

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import re
+import time
 from typing import Literal
 from urllib.parse import quote
 
@@ -25,10 +26,12 @@ from .errors import (
     LAMPA_SETTINGS,
     NEED_PAIR_REMOTE,
     NOTHING_PLAYING,
+    NO_SHELF_KEY,
     POWER_ON,
     PRESS_TOO_LONG,
     PRESS_TOO_MANY,
     STICK_OFFLINE,
+    TEXT_CONTROL_CHARS,
     TV_ALREADY_OFF,
     TV_ALREADY_ON,
     TV_ON_NOTE,
@@ -47,11 +50,13 @@ log = logging.getLogger(__name__)
 LAMPA_START_S = 5.0  # how long Lampa may take to come to the front and for its plugin to check in
 OPEN_SETTLE_S = 3.0  # after opening a link, how long to hold the lock waiting for the new app
 VOLUME_SETTLE_S = 0.3  # for the stick's volume push to arrive after the keys
+CTL_SETTLE_S = 1.0  # after ctl in Lampa, how long to wait for the `now` that shows the command's effect
 MAX_PRESSES = 60  # key presses in one tv_press call
 PRESS_BUDGET_S = 60.0  # a tv_press call stops pressing after this long
 BRIDGE_PACKAGE = "com.gathin.tvbridge"  # its trampoline may show up first when a tvbridge:// link opens
 _LAMPA_POLL_S = 0.05
 _PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")  # C0, DEL and C1: Enter is the `enter` flag
 _VOLUME_KEYS = {"up": "VOLUME_UP", "down": "VOLUME_DOWN", "mute": "VOLUME_MUTE"}
 _NO_OVERRIDE = object()
 _NOTHING = object()
@@ -65,13 +70,13 @@ class KeyStep(BaseModel):
         "MEDIA_FAST_FORWARD, MEDIA_REWIND",
     )
     times: int = Field(1, ge=1, le=20, description="How many times to press it")
-    long: bool = Field(False, description="Hold the key (a long press)")
+    long: bool = Field(False, description="Hold the key (a long press); only DPAD_CENTER and ENTER")
 
 
-def _describe(now: dict | None) -> dict | None:
+def _describe(now: dict | None, elapsed_ms: float = 0.0) -> dict | None:
     """describe() that survives malformed bridge data (None then)."""
     try:
-        return describe(now)
+        return describe(now, elapsed_ms)
     except Exception:
         log.warning("cannot describe the bridge's now: %r", now, exc_info=True)
         return None
@@ -100,7 +105,8 @@ class Tv:
 
     def _need_bridge(self) -> None:
         if not self._bridge.connected:
-            raise TvError(BRIDGE_OFFLINE)
+            # A client that stopped for good says why: it needs pairing or the certificate changed.
+            raise TvError(self._bridge.error or BRIDGE_OFFLINE)
 
     def _lampa_view(self) -> LampaView | None:
         view = self._bridge.lampa
@@ -109,10 +115,19 @@ class Tv:
         return view
 
     def _note_lampa_settings(self) -> None:
-        self._settings_seen_with = self._bridge.lampa
+        # Without a plugin state there is nothing to hold the override to (None would stick to a
+        # bridge that is away); the guard treats Lampa as offline then anyway.
+        if self._bridge.lampa is not None:
+            self._settings_seen_with = self._bridge.lampa
 
-    def _refusal(self, key: str) -> str | None:
-        return refusal_for_key(key, self._remote.current_app, self._lampa_view(), self._cfg)
+    def _playing(self) -> dict | None:
+        """What is playing, with a playing position run on to this moment (see describe())."""
+        now, at = self._bridge.now, self._bridge.now_at
+        elapsed_ms = (time.monotonic() - at) * 1000 if now is not None and at is not None else 0.0
+        return _describe(now, elapsed_ms)
+
+    def _refusal(self, key: str, long: bool = False) -> str | None:
+        return refusal_for_key(key, self._remote.current_app, self._lampa_view(), self._cfg, long=long)
 
     def _text_refusal(self) -> str | None:
         return refusal_for_text(self._remote.current_app, self._lampa_view(), self._cfg)
@@ -148,7 +163,12 @@ class Tv:
             return
         before, app_until, lampa_until = self._pending
         loop = asyncio.get_running_loop()
-        await self._remote.wait_app_change(before, max(0.0, app_until - loop.time()))
+        seen = before
+        while (remaining := app_until - loop.time()) > 0:
+            app = await self._remote.wait_app_change(seen, remaining)
+            if app is None or app != BRIDGE_PACKAGE:
+                break
+            seen = app  # the bridge's trampoline, as in _open(): wait for the app it opens
         if self._lampa_front() and (rest := lampa_until - loop.time()) > 0:
             await asyncio.sleep(rest)
         self._pending = None  # only now: a call cancelled while waiting leaves it to the next one
@@ -194,8 +214,11 @@ class Tv:
 
     def _check_lampa_reply(self, reply: dict) -> dict:
         screen = reply.get("screen") if isinstance(reply, dict) else None
-        if isinstance(screen, dict) and screen.get("settings") is True:
-            self._note_lampa_settings()
+        if isinstance(screen, dict):
+            if screen.get("settings") is True:
+                self._note_lampa_settings()
+            elif screen.get("settings") is False:
+                self._settings_seen_with = _NO_OVERRIDE  # Lampa says its settings are closed now
         return reply
 
     async def _lampa(self, op: str, **fields) -> dict:
@@ -230,7 +253,7 @@ class Tv:
             problems.append(b.error)
         if r.needs_pair:
             problems.append(NEED_PAIR_REMOTE)
-        playing = _describe(b.now)
+        playing = self._playing()
         if playing is None:
             playing = {"source": None}
             problems.append(BAD_NOW)
@@ -292,7 +315,7 @@ class Tv:
                 for i, (key, long) in enumerate(presses):
                     if loop.time() - started > PRESS_BUDGET_S:
                         return {"pressed": i, "refused": PRESS_TOO_LONG}
-                    refusal = self._refusal(key)  # before every key, against the screen as it is now
+                    refusal = self._refusal(key, long)  # before every key, against the screen as it is now
                     if refusal:
                         return {"pressed": i, "refused": refusal}
                     changes_screen = key == "DEL" or key in SETTLE_KEYS
@@ -313,6 +336,8 @@ class Tv:
                     self._defer_settle(unsettled)
 
     async def type(self, text: str, clear: int = 0, enter: bool = False) -> dict:
+        if _CONTROL_CHARS.search(text):
+            raise TvError(TEXT_CONTROL_CHARS)  # a newline would act as Enter, unchecked
         out = {"cleared": 0, "typed": False, "entered": False, "refused": None}
         async with self._exclusive():
             self._need_remote()
@@ -361,6 +386,7 @@ class Tv:
             return {"pressed": count, "volume": self._remote.volume}
 
     async def apps(self) -> list[dict]:
+        self._need_bridge()
         return await self._bridge.get_apps()
 
     async def open_app(self, package: str) -> dict:
@@ -384,9 +410,11 @@ class Tv:
                 raise TvError(NOTHING_PLAYING)
             plan = plan_media(source, action, ms, now, self._cfg.lampa_package)
             if plan.kind == "ctl":
-                await self._bridge.ctl(plan.action, plan.ms)
+                reply = await self._bridge.ctl(plan.action, plan.ms)
+                if now.get("app") == self._cfg.lampa_package:
+                    await self._wait_now_change(reply)
                 # The reply may race a pushed `now`; the latest pushed state is the truth.
-                return {"action": action, "via": "bridge", "playing": _describe(self._bridge.now)}
+                return {"action": action, "via": "bridge", "playing": self._playing()}
             self._need_remote()
             pressed = 0
             for key in plan.keys:
@@ -400,19 +428,30 @@ class Tv:
                     self._defer_settle(before)
             return {"action": action, "via": "keys", "pressed": pressed, "refused": None}
 
+    async def _wait_now_change(self, reply: dict) -> None:
+        """Lampa's plugin carries out a command after the bridge has answered it with the state from
+        before: wait a little for the next `now` that differs from that answer."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + CTL_SETTLE_S
+        while self._bridge.now == reply and loop.time() < deadline:
+            await asyncio.sleep(_LAMPA_POLL_S)
+
     async def continue_list(self) -> list[dict]:
         self._need_bridge()
         return list(self._bridge.shelf)
 
     async def continue_item(self, key: str) -> dict:
         if not key.strip():
-            raise TvError(BAD_SHELF_KEY)
+            raise TvError(NO_SHELF_KEY)
         async with self._exclusive():
             self._need_remote()
-            item = next((i for i in self._bridge.shelf if i.get("key") == key), None)
+            self._need_bridge()  # the shelf comes from the bridge: without it no key can be checked
+            item = next((i for i in self._bridge.shelf if isinstance(i, dict) and i.get("key") == key), None)
+            if item is None:
+                raise TvError(BAD_SHELF_KEY)
             front = await self._open(f"tvbridge://open?k={quote(key, safe='')}")
             out = {"opened": key, "front_app": front}
-            if item and item.get("title"):
+            if item.get("title"):
                 out["title"] = item["title"]
             return out
 

@@ -11,9 +11,10 @@ from .errors import (
     KEY_NOT_ALLOWED,
     LAMPA_OFFLINE_KEYS,
     LAMPA_SETTINGS,
+    LONG_NOT_ALLOWED,
     UNKNOWN_SCREEN,
 )
-from .keys import ALWAYS_ALLOWED, MEDIA_KEYS, PRESSABLE
+from .keys import ALWAYS_ALLOWED, LONG_KEYS, MEDIA_KEYS, PRESSABLE
 
 
 @dataclass(frozen=True)
@@ -48,11 +49,14 @@ def _refusal(
 
 
 def refusal_for_key(
-    key: str, front_app: str | None, lampa: LampaView | None, cfg: Config
+    key: str, front_app: str | None, lampa: LampaView | None, cfg: Config, *, long: bool = False
 ) -> str | None:
     always = key in ALWAYS_ALLOWED
     blind = always or key in MEDIA_KEYS
-    return _refusal(always, blind, always, key in PRESSABLE, front_app, lampa, cfg)
+    refusal = _refusal(always, blind, always, key in PRESSABLE, front_app, lampa, cfg)
+    if refusal is None and long and key not in LONG_KEYS:
+        return LONG_NOT_ALLOWED  # a key the screen allows may still not be held
+    return refusal
 
 
 def refusal_for_text(

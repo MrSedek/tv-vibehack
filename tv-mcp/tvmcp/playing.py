@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Literal
 
@@ -95,7 +96,30 @@ def plan_media(
     raise TvError(unknown_action(action))
 
 
-def describe(bridge_now: dict | None) -> dict:
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def position(bridge_now: dict, elapsed_ms: float):
+    """Where the player is `elapsed_ms` after the bridge sent `now`.
+
+    The bridge sends `now` again only when the position drifts more than 2 s from where the clock
+    would put it, so while playing the position runs on at `speed` from `pos`, up to `dur` when that
+    is known, like the bridge's own NowState.positionAt. Otherwise `pos` as sent.
+    """
+    pos, speed, dur = bridge_now.get("pos"), bridge_now.get("speed"), bridge_now.get("dur")
+    if bridge_now.get("state") != "playing" or elapsed_ms <= 0 or not _number(pos) or not _number(speed):
+        return pos
+    at = pos + speed * elapsed_ms
+    if not math.isfinite(at):
+        return pos
+    if _number(dur) and dur > 0:
+        at = min(at, dur)
+    return max(0, int(at))
+
+
+def describe(bridge_now: dict | None, elapsed_ms: float = 0.0) -> dict:
+    """What is playing, for the model; `elapsed_ms` is how long ago the bridge sent `now`."""
     source = pick_source(bridge_now)
     if source is None:
         return {"source": None}
@@ -106,7 +130,7 @@ def describe(bridge_now: dict | None) -> dict:
         "title": bridge_now.get("title"),
         "subtitle": bridge_now.get("subtitle"),
         "state": bridge_now.get("state"),
-        "position_ms": bridge_now.get("pos"),
+        "position_ms": position(bridge_now, elapsed_ms),
         "duration_ms": bridge_now.get("dur"),
         "can": list(bridge_now.get("can") or []),
     }

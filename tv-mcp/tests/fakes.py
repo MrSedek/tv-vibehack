@@ -8,6 +8,7 @@ import datetime
 import hashlib
 import json
 import ssl
+import time
 from collections import deque
 from pathlib import Path
 
@@ -318,7 +319,7 @@ class FakeBridge:
 
     def __init__(self, *, connected=True):
         self.connected = connected
-        self.now: dict | None = None
+        self.now: dict | None = None  # setting it stamps now_at, as a push does in the real client
         self.tv_on: bool | None = None
         self.shelf: list[dict] = []
         self.lampa = None  # LampaView | None
@@ -326,11 +327,21 @@ class FakeBridge:
         self.apps = [{"pkg": "com.example.app", "label": "Example"}]
         self.calls: list[tuple] = []
         self.lampa_replies: deque[dict] = deque()
+        self.on_ctl = None  # callable(action, ms) run after each ctl is answered: lets a test push `now`
         self.runs = 0
         self.cancelled = False
         # Scripted outcomes of run(), one per call: an exception to raise, or a text for `error`
         # (a fatal stop, as the real client does after _Fatal). Empty: run until cancelled.
         self.run_outcomes: list = []
+
+    @property
+    def now(self) -> dict | None:
+        return self._now
+
+    @now.setter
+    def now(self, value: dict | None) -> None:
+        self._now = value
+        self.now_at = time.monotonic()
 
     async def run(self) -> None:
         self.runs += 1
@@ -363,7 +374,10 @@ class FakeBridge:
         self.calls.append(("ctl", action, ms))
         if not self.now or self.now.get("state") in (None, "idle"):
             raise TvError(NOTHING_PLAYING)
-        return dict(self.now)
+        reply = dict(self.now)  # like the bridge: the state from before the command
+        if self.on_ctl:
+            self.on_ctl(action, ms)
+        return reply
 
     async def tell_tv_on(self) -> None:
         self._need()

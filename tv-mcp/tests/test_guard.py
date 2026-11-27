@@ -7,6 +7,7 @@ from tvmcp.errors import (
     LAMPA_OFFLINE_KEYS,
     LAMPA_SETTINGS,
     KEY_NOT_ALLOWED,
+    LONG_NOT_ALLOWED,
     UNKNOWN_SCREEN,
 )
 from tvmcp.guard import (
@@ -98,3 +99,18 @@ def test_custom_config():
     assert refusal_for_key("ENTER", LAMPA, None, cfg) is None
     assert refusal_for_app("com.bad", cfg) == FORBIDDEN_APP
     assert refusal_for_app("com.android.vending", cfg) is None
+
+
+def test_long_press_only_for_ok():
+    from tvmcp.keys import PRESSABLE
+
+    for k in PRESSABLE:
+        want = None if k in ("DPAD_CENTER", "ENTER") else LONG_NOT_ALLOWED
+        assert refusal_for_key(k, "org.smarttube", None, CFG, long=True) == want, k
+        assert refusal_for_key(k, "org.smarttube", None, CFG) is None
+    # The screen's own refusal comes first; a key the screen allows still may not be held.
+    assert refusal_for_key("ENTER", SETTINGS, None, CFG, long=True) == FORBIDDEN_SCREEN
+    assert refusal_for_key("HOME", SETTINGS, None, CFG, long=True) == LONG_NOT_ALLOWED
+    assert refusal_for_key("BACK", None, None, CFG, long=True) == LONG_NOT_ALLOWED
+    assert refusal_for_key("MEDIA_PLAY", LAMPA, OFFLINE, CFG, long=True) == LONG_NOT_ALLOWED
+    assert refusal_for_key("DPAD_CENTER", LAMPA, ONLINE, CFG, long=True) is None

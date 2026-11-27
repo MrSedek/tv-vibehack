@@ -16,6 +16,7 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class LampaHttpTest {
@@ -147,6 +148,40 @@ public class LampaHttpTest {
         assertEquals(204, o.status);
         assertEquals("GET, POST, OPTIONS", o.header("Access-Control-Allow-Methods"));
         assertEquals("Content-Type", o.header("Access-Control-Allow-Headers"));
+        // Chrome's Private Network Access: Lampa's page may be from elsewhere, the bridge is on loopback.
+        assertEquals("true", o.header("Access-Control-Allow-Private-Network"));
+    }
+
+    @Test
+    public void deeplyNestedJsonIsRefusedAndTheServerLivesOn() throws Exception {
+        StringBuilder nested = new StringBuilder();
+        for (int i = 0; i < LampaHttp.MAX_BODY; i++) nested.append('[');
+        assertEquals(400, send("POST", "/state", nested.toString()).status);
+        nested.setCharAt(0, '{');
+        nested.insert(1, "\"a\":");
+        nested.setLength(LampaHttp.MAX_BODY);
+        assertEquals(400, send("POST", "/result", nested.toString()).status);
+        assertEquals(200, send("POST", "/state", "{\"active\":true}").status);
+        assertEquals(200, send("GET", "/plugin.js", null).status);
+    }
+
+    /**
+     * Android's org.json recurses without a depth limit (the JVM one in these tests stops at 512), so
+     * there deeply nested JSON throws StackOverflowError mid-request; an uncaught one would end the
+     * bridge's process. Thrown here from the hub's change callback, which runs on the worker too.
+     */
+    @Test
+    public void aThrowableMidRequestIsA400AndTheServerLivesOn() throws Exception {
+        http.stop();
+        AtomicInteger changes = new AtomicInteger();
+        hub = new LampaHub(System::currentTimeMillis, () -> {
+            if (changes.getAndIncrement() == 0) throw new StackOverflowError();
+        });
+        http = new LampaHttp(hub, "x", 0);
+        http.start();
+        assertEquals(400, send("POST", "/state", "{\"active\":true}").status);
+        assertEquals(200, send("POST", "/state", "{\"active\":true}").status);
+        assertEquals(200, send("GET", "/plugin.js", null).status);
     }
 
     @Test

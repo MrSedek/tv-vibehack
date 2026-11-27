@@ -61,8 +61,20 @@ dependencies {
 }
 
 // plugin.js has one source, lampa-remote/; the bridge serves it from its assets.
+def lampaPlugin = file("$rootDir/../lampa-remote/plugin.js")
+// Without it the APK would build all the same and Lampa would get no plugin. The check is a task of
+// its own: a Copy whose source is missing is skipped as NO-SOURCE and runs no doFirst.
+tasks.register('checkLampaPlugin') {
+    doFirst {
+        if (!lampaPlugin.isFile()) {
+            throw new GradleException("Lampa's plugin is missing: $lampaPlugin. The bridge serves it from "
+                    + "its assets; build from a full checkout of the repository, lampa-remote/ included.")
+        }
+    }
+}
 tasks.register('copyLampaPlugin', Copy) {
-    from "$rootDir/../lampa-remote/plugin.js"
+    dependsOn 'checkLampaPlugin'
+    from lampaPlugin
     into "$buildDir/generated/lampa/assets"
 }
 preBuild.dependsOn 'copyLampaPlugin'

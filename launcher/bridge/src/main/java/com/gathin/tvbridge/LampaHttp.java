@@ -5,6 +5,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -125,73 +126,88 @@ final class LampaHttp {
     }
 
     private void handle(Socket c) {
+        Tracked out = null;
         try {
             c.setSoTimeout(REQUEST_TIMEOUT_MS);
-            InputStream in = c.getInputStream();
-            OutputStream out = c.getOutputStream();
-            String head = readHead(in);
-            if (head == null) return;
-            String[] lines = head.split("\r\n");
-            String[] req = lines[0].split(" ");
-            if (req.length < 2) {
-                reply(out, 400, error("bad request: malformed request line"));
-                return;
-            }
-            String method = req[0].toUpperCase(Locale.ROOT);
-            String target = req[1];
-            long length = 0;
-            boolean chunked = false;
-            boolean badLength = false;
-            for (int i = 1; i < lines.length; i++) {
-                int colon = lines[i].indexOf(':');
-                if (colon <= 0) continue;
-                String name = lines[i].substring(0, colon).trim().toLowerCase(Locale.ROOT);
-                String value = lines[i].substring(colon + 1).trim();
-                if (name.equals("transfer-encoding") && value.toLowerCase(Locale.ROOT).contains("chunked")) chunked = true;
-                if (name.equals("content-length")) {
-                    try {
-                        length = Long.parseLong(value);
-                        if (length < 0) badLength = true;
-                    } catch (NumberFormatException e) {
-                        badLength = true;
-                    }
-                }
-            }
-            int q = target.indexOf('?');
-            String path = q < 0 ? target : target.substring(0, q);
-            String query = q < 0 ? "" : target.substring(q + 1);
-
-            if (method.equals("OPTIONS")) {
-                reply(out, 204, null);
-            } else if (method.equals("GET") && path.equals("/plugin.js")) {
-                String base = "http://127.0.0.1:" + port();
-                send(out, 200, pluginJs.replace(BASE_PLACEHOLDER, base), "application/javascript; charset=utf-8");
-            } else if (method.equals("GET") && path.equals("/poll")) {
-                poll(out, query);
-            } else if (method.equals("POST") && (path.equals("/state") || path.equals("/result"))) {
-                if (chunked || badLength) {
-                    reply(out, 400, error("bad request: " + (chunked
-                            ? "chunked bodies are not supported, send Content-Length" : "bad Content-Length")));
-                    return;
-                }
-                if (length > MAX_BODY) {
-                    reply(out, 400, error("bad request: body too large"));
-                    return;
-                }
-                JSONObject body = parseObject(readBody(in, (int) length));
-                if (body == null) {
-                    reply(out, 400, error("bad request: " + (path.equals("/state") ? "state" : "result")
-                            + " must be a JSON object"));
-                    return;
-                }
-                if (path.equals("/state")) hub.putState(body);
-                else hub.putResult(body);
-                reply(out, 200, ok());
-            } else {
-                reply(out, 404, new JSONObject().put("error", "not found"));
-            }
+            out = new Tracked(c.getOutputStream());
+            serve(c.getInputStream(), out);
         } catch (IOException | JSONException e) {
             // client went away or timed out; nothing to answer
+        } catch (Throwable t) {
+            // Nothing may escape the worker: on Android an uncaught throwable ends the process, the
+            // bridge with it. Android's org.json recurses without a depth limit, so deeply nested JSON
+            // throws StackOverflowError here (caught once the stack has unwound).
+            if (out != null && !out.used) {
+                try {
+                    reply(out, 400, error("bad request"));
+                } catch (Throwable ignored) {
+                    // the client gets nothing then
+                }
+            }
+        }
+    }
+
+    private void serve(InputStream in, OutputStream out) throws IOException, JSONException {
+        String head = readHead(in);
+        if (head == null) return;
+        String[] lines = head.split("\r\n");
+        String[] req = lines[0].split(" ");
+        if (req.length < 2) {
+            reply(out, 400, error("bad request: malformed request line"));
+            return;
+        }
+        String method = req[0].toUpperCase(Locale.ROOT);
+        String target = req[1];
+        long length = 0;
+        boolean chunked = false;
+        boolean badLength = false;
+        for (int i = 1; i < lines.length; i++) {
+            int colon = lines[i].indexOf(':');
+            if (colon <= 0) continue;
+            String name = lines[i].substring(0, colon).trim().toLowerCase(Locale.ROOT);
+            String value = lines[i].substring(colon + 1).trim();
+            if (name.equals("transfer-encoding") && value.toLowerCase(Locale.ROOT).contains("chunked")) chunked = true;
+            if (name.equals("content-length")) {
+                try {
+                    length = Long.parseLong(value);
+                    if (length < 0) badLength = true;
+                } catch (NumberFormatException e) {
+                    badLength = true;
+                }
+            }
+        }
+        int q = target.indexOf('?');
+        String path = q < 0 ? target : target.substring(0, q);
+        String query = q < 0 ? "" : target.substring(q + 1);
+
+        if (method.equals("OPTIONS")) {
+            reply(out, 204, null);
+        } else if (method.equals("GET") && path.equals("/plugin.js")) {
+            String base = "http://127.0.0.1:" + port();
+            send(out, 200, pluginJs.replace(BASE_PLACEHOLDER, base), "application/javascript; charset=utf-8");
+        } else if (method.equals("GET") && path.equals("/poll")) {
+            poll(out, query);
+        } else if (method.equals("POST") && (path.equals("/state") || path.equals("/result"))) {
+            if (chunked || badLength) {
+                reply(out, 400, error("bad request: " + (chunked
+                        ? "chunked bodies are not supported, send Content-Length" : "bad Content-Length")));
+                return;
+            }
+            if (length > MAX_BODY) {
+                reply(out, 400, error("bad request: body too large"));
+                return;
+            }
+            JSONObject body = parseObject(readBody(in, (int) length));
+            if (body == null) {
+                reply(out, 400, error("bad request: " + (path.equals("/state") ? "state" : "result")
+                        + " must be a JSON object"));
+                return;
+            }
+            if (path.equals("/state")) hub.putState(body);
+            else hub.putResult(body);
+            reply(out, 200, ok());
+        } else {
+            reply(out, 404, new JSONObject().put("error", "not found"));
         }
     }
 
@@ -307,6 +323,8 @@ final class LampaHttp {
             h.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
             h.append("Access-Control-Allow-Headers: Content-Type\r\n");
             h.append("Access-Control-Max-Age: 86400\r\n");
+            // Private Network Access: lets a page loaded from elsewhere reach the loopback.
+            h.append("Access-Control-Allow-Private-Network: true\r\n");
         }
         h.append("Connection: close\r\n\r\n");
         out.write(h.toString().getBytes(StandardCharsets.ISO_8859_1));
@@ -320,6 +338,27 @@ final class LampaHttp {
             case 204: return "No Content";
             case 400: return "Bad Request";
             default: return "Not Found";
+        }
+    }
+
+    /** Remembers whether anything was written, so a failed request is answered only if nothing was. */
+    private static final class Tracked extends FilterOutputStream {
+        boolean used;
+
+        Tracked(OutputStream out) {
+            super(out);
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            used = true;
+            out.write(b);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            used = true;
+            out.write(b, off, len);
         }
     }
 

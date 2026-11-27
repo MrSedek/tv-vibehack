@@ -1,0 +1,92 @@
+# tv-mcp
+
+An MCP server (package `tvmcp`) that drives an Android TV stick: [MCP SDK](https://github.com/modelcontextprotocol/python-sdk)
+over Streamable HTTP at `/mcp`. It reaches the stick like the phone companion does, through the TV's
+Remote service (keys, text, apps) and the [bridge](../launcher/bridge/) (what is playing, the
+continue-watching shelf, Lampa). Meant for Docker on a NAS behind a gateway.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `tv_status` | What the stick reports: links, what is playing, TV on or off |
+| `tv_power` | Turn the TV on or off |
+| `tv_press` | Press remote keys (at most 60 presses and 60 s per call) |
+| `tv_type` | Type text into the focused field |
+| `tv_volume` | Volume up, down, mute |
+| `tv_apps`, `tv_open_app` | List the TV's apps; open one by package |
+| `tv_media` | Play, pause, seek, skip, next, previous, close the player |
+| `tv_continue_list`, `tv_continue` | The launcher's continue-watching shelf; reopen an item |
+| `youtube` | Open a YouTube search or a link |
+| `lampa_search`, `lampa_screen`, `lampa_select`, `lampa_nav` | Search Lampa, read its screen, pick an item, move around |
+
+Safety: system settings, the Play Store, package installers and Lampa's settings are off limits.
+When the screen is unknown, only media keys, BACK and HOME work. `tv_power off` does nothing when
+the stick's screen is already off, because Power would wake it.
+
+## Development
+
+```bash
+cd tv-mcp
+uv sync --python /opt/homebrew/bin/python3.12
+uv run pytest -q
+```
+
+On a Mac use Homebrew's Python: macOS Local Network privacy blocks other Python builds from the LAN
+(see the root README, "Gotchas"). Tests need neither a TV nor a network.
+
+## Pairing
+
+Needs the bridge on the stick (see the root README). The state (certificates, tokens) lives in
+`STATE_DIR`, `/state` in the image; keep it on a volume.
+
+```bash
+export TV_HOST=192.168.1.50 STATE_DIR=$HOME/.tv-mcp-state CLIENT_NAME="tv-mcp on Mac"
+uv run tvmcp pair-remote    # type the code the TV shows
+uv run tvmcp pair-bridge    # the TV opens a link that confirms it, no code
+uv run tvmcp status         # prints the stick's state; exit 1 if a link is down
+```
+
+In Docker, run the same commands once with the state volume, then start the server:
+
+```bash
+docker run -it --rm -e TV_HOST=192.168.1.50 -e CLIENT_NAME="home-ai (NAS)" -v tv-mcp-state:/state tv-mcp tvmcp pair-remote
+docker run -it --rm -e TV_HOST=192.168.1.50 -e CLIENT_NAME="home-ai (NAS)" -v tv-mcp-state:/state tv-mcp tvmcp pair-bridge
+```
+
+After `pair-remote`, restart the running server or container: it reads the pairing at start.
+
+## Running
+
+```bash
+MCP_TOKEN=<secret> TV_HOST=192.168.1.50 uv run tvmcp serve      # listens on 0.0.0.0:8000
+docker build -t tv-mcp .
+docker run -d --name tv-mcp --restart unless-stopped -e TV_HOST=192.168.1.50 -e MCP_TOKEN=<secret> \
+  -v tv-mcp-state:/state -p 127.0.0.1:8000:8000 tv-mcp
+claude mcp add --transport http tv http://127.0.0.1:8000/mcp --header "Authorization: Bearer <secret>"
+```
+
+`GET /health` is open; everything else needs `Authorization: Bearer <MCP_TOKEN>`. **Never publish
+the port to the internet**: there is one shared token and the server can press any key on the TV.
+Put it behind a gateway that authenticates. The container has no baked-in user; set one in
+compose (`user:`) that can write the state volume. The image's `HEALTHCHECK` calls `/health`.
+
+## Configuration
+
+Environment variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TV_HOST` | required | The stick's address |
+| `MCP_TOKEN` | required for `serve` | Bearer token for `/mcp` |
+| `STATE_DIR` | `/state` | Pairing state |
+| `CLIENT_NAME` | `home-ai (NAS)` | Name the TV shows for this client |
+| `FORBIDDEN_PACKAGES` | settings, Play Store, installers | Comma-separated packages that can't be opened |
+| `LAMPA_PACKAGE` | `top.rootu.lampa` | Lampa's package |
+| `YOUTUBE_LINK_STYLE` | `https` | `https` or `scheme` |
+| `APP_SETTLE_TIMEOUT_S` | `1.0` | Wait for the screen to settle after a key, 0 to 5 |
+| `HOST` | `0.0.0.0` | Listen address |
+| `PORT` | `8000` | Listen port |
+
+Lampa reaches the bridge through its plugin, on the TV's loopback only (`127.0.0.1:8765`, see the
+root README, "Lampa in the bridge").

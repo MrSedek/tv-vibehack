@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import re
 from typing import Literal
 from urllib.parse import quote
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field
 from .bridge import BridgeClient
 from .config import Config
 from .errors import (
+    BAD_NOW,
     BAD_PACKAGE,
     BAD_SHELF_KEY,
     BRIDGE_OFFLINE,
@@ -23,6 +25,7 @@ from .errors import (
     NEED_PAIR_REMOTE,
     NOTHING_PLAYING,
     POWER_ON,
+    PRESS_TOO_MANY,
     STICK_OFFLINE,
     TV_ALREADY_OFF,
     TV_ALREADY_ON,
@@ -37,7 +40,12 @@ from .playing import describe, pick_source, plan_media
 from .remote import RemoteLink
 from .youtube import check_link, search_link
 
+log = logging.getLogger(__name__)
+
 LAMPA_START_S = 5.0  # how long Lampa may take to come to the front and for its plugin to check in
+OPEN_SETTLE_S = 3.0  # after opening a link, how long to hold the lock waiting for the new app
+VOLUME_SETTLE_S = 0.3  # for the stick's volume push to arrive after the keys
+MAX_PRESSES = 60  # key presses in one tv_press call
 _LAMPA_POLL_S = 0.05
 _PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 _VOLUME_KEYS = {"up": "VOLUME_UP", "down": "VOLUME_DOWN", "mute": "VOLUME_MUTE"}
@@ -45,12 +53,22 @@ _VOLUME_KEYS = {"up": "VOLUME_UP", "down": "VOLUME_DOWN", "mute": "VOLUME_MUTE"}
 
 class KeyStep(BaseModel):
     key: str = Field(
+        max_length=32,
         description="Key name: DPAD_UP, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_CENTER, ENTER, BACK, HOME, "
         "DEL, MEDIA_PLAY_PAUSE, MEDIA_PLAY, MEDIA_PAUSE, MEDIA_STOP, MEDIA_NEXT, MEDIA_PREVIOUS, "
-        "MEDIA_FAST_FORWARD, MEDIA_REWIND"
+        "MEDIA_FAST_FORWARD, MEDIA_REWIND",
     )
     times: int = Field(1, ge=1, le=20, description="How many times to press it")
     long: bool = Field(False, description="Hold the key (a long press)")
+
+
+def _describe(now: dict | None) -> dict | None:
+    """describe() that survives malformed bridge data (None then)."""
+    try:
+        return describe(now)
+    except Exception:
+        log.warning("cannot describe the bridge's now: %r", now, exc_info=True)
+        return None
 
 
 class Tv:
@@ -74,14 +92,25 @@ class Tv:
     def _refusal(self, key: str) -> str | None:
         return refusal_for_key(key, self._remote.current_app, self._bridge.lampa, self._cfg)
 
-    async def _press(self, key: str, long: bool = False) -> None:
-        """Press one key; after Enter let the screen settle so the next check sees what it opened."""
+    def _text_refusal(self) -> str | None:
+        return refusal_for_text(self._remote.current_app, self._bridge.lampa, self._cfg)
+
+    async def _settle(self, before: str | None) -> None:
+        """Let a key that may change the screen take effect, so the next guard check sees it.
+
+        The front app arrives by push, which needs the event loop: without this wait every key of a
+        sequence would be checked against the app in front before the sequence began.
+        """
+        await self._remote.wait_app_change(before, self._cfg.app_settle_timeout_s)
+        if self._lampa_front():
+            await asyncio.sleep(self._cfg.lampa_settle_s)  # for the plugin's lampa_state
+
+    async def _open(self, link: str) -> str | None:
+        """Open a link and hold on until the front app changes, so a queued call is checked against it."""
         before = self._remote.current_app
-        await self._remote.press(key, long=long)
-        if key in SETTLE_KEYS:
-            await self._remote.wait_app_change(before, self._cfg.app_settle_timeout_s)
-            if self._remote.current_app == self._cfg.lampa_package:
-                await asyncio.sleep(self._cfg.lampa_settle_s)  # for the plugin's lampa_state
+        self._remote.open_link(link)
+        await self._remote.wait_app_change(before, OPEN_SETTLE_S)
+        return self._remote.current_app or None
 
     def _lampa_front(self) -> bool:
         return self._remote.current_app == self._cfg.lampa_package
@@ -101,11 +130,14 @@ class Tv:
     async def _lampa(self, op: str, **fields) -> dict:
         """Bring Lampa to the front if needed, wait for its plugin, then run a command in it."""
         async with self._lock:
-            if not self._lampa_front():
+            opening = not self._lampa_front()
+            if opening:
+                self._need_remote()
+            self._need_bridge()  # before opening anything: an offline bridge leaves the TV alone
+            if opening:
                 before = self._remote.current_app
                 self._remote.open_link(f"tvbridge://open?app={self._cfg.lampa_package}")
                 await self._remote.wait_app_change(before, LAMPA_START_S)
-            self._need_bridge()
             await self._wait_lampa_plugin()
             return await self._bridge.lampa_op(op, **fields)
 
@@ -118,12 +150,16 @@ class Tv:
             problems.append(b.error)
         if r.needs_pair:
             problems.append(NEED_PAIR_REMOTE)
+        playing = _describe(b.now)
+        if playing is None:
+            playing = {"source": None}
+            problems.append(BAD_NOW)
         lampa = b.lampa
         return {
             "tv_on": b.tv_on,
             "stick_screen_on": r.is_on,
             "front_app": r.current_app or None,
-            "playing": describe(b.now),
+            "playing": playing,
             "lampa": {
                 "connected": bool(lampa and lampa.connected),
                 "settings": bool(lampa and lampa.settings),
@@ -153,32 +189,48 @@ class Tv:
             return {"pressed": "POWER", "message": TV_TURNING_OFF}
 
     async def press(self, steps: list[KeyStep]) -> dict:
-        keys = [(normalize_key(s.key), s.times, s.long) for s in steps]  # all names first
+        if sum(s.times for s in steps) > MAX_PRESSES:
+            raise TvError(PRESS_TOO_MANY)
+        presses = [(normalize_key(s.key), s.long) for s in steps for _ in range(s.times)]  # names first
         async with self._lock:
             self._need_remote()
-            pressed = 0
-            for key, times, long in keys:
-                for _ in range(times):
-                    refusal = self._refusal(key)
-                    if refusal:
-                        return {"pressed": pressed, "refused": refusal}
-                    await self._press(key, long)
-                    pressed += 1
-            return {"pressed": pressed, "refused": None}
+            for i, (key, long) in enumerate(presses):
+                refusal = self._refusal(key)  # before every key, against the screen as it is now
+                if refusal:
+                    return {"pressed": i, "refused": refusal}
+                before = self._remote.current_app
+                await self._remote.press(key, long=long)
+                if key in SETTLE_KEYS and i + 1 < len(presses):
+                    await self._settle(before)
+            return {"pressed": len(presses), "refused": None}
 
     async def type(self, text: str, clear: int = 0, enter: bool = False) -> dict:
+        out = {"cleared": 0, "typed": False, "entered": False, "refused": None}
         async with self._lock:
             self._need_remote()
-            refusal = refusal_for_text(self._remote.current_app, self._bridge.lampa, self._cfg)
-            if refusal:
-                return {"typed": False, "refused": refusal}
-            for _ in range(clear):
-                await self._press("DEL")
+            out["refused"] = self._text_refusal()
+            if out["refused"]:
+                return out
+            if clear:
+                before = self._remote.current_app
+                for _ in range(clear):
+                    await self._remote.press("DEL")
+                    out["cleared"] += 1
+                # DEL works as Back in some apps (WebView ones such as Lampa): look again.
+                await self._settle(before)
+                out["refused"] = self._text_refusal()
+                if out["refused"]:
+                    return out
             if text:
                 self._remote.type_text(text)
+            out["typed"] = True
             if enter:
-                await self._press("ENTER")
-            return {"typed": True, "refused": None}
+                out["refused"] = self._refusal("ENTER")
+                if out["refused"]:
+                    return out
+                await self._remote.press("ENTER")
+                out["entered"] = True
+            return out
 
     async def volume(self, action: Literal["up", "down", "mute"], steps: int = 1) -> dict:
         key = _VOLUME_KEYS[action]
@@ -187,6 +239,7 @@ class Tv:
             self._need_remote()
             for _ in range(count):
                 await self._remote.press(key)
+            await asyncio.sleep(VOLUME_SETTLE_S)
             return {"pressed": count, "volume": self._remote.volume}
 
     async def apps(self) -> list[dict]:
@@ -201,8 +254,8 @@ class Tv:
             raise TvError(refusal)
         async with self._lock:
             self._need_remote()
-            self._remote.open_link(f"tvbridge://open?app={pkg}")
-            return {"opened": pkg}
+            front = await self._open(f"tvbridge://open?app={pkg}")
+            return {"opened": pkg, "front_app": front}
 
     async def media(self, action: str, ms: int | None = None) -> dict:
         async with self._lock:
@@ -215,7 +268,7 @@ class Tv:
             if plan.kind == "ctl":
                 await self._bridge.ctl(plan.action, plan.ms)
                 # The reply may race a pushed `now`; the latest pushed state is the truth.
-                return {"action": action, "via": "bridge", "playing": describe(self._bridge.now)}
+                return {"action": action, "via": "bridge", "playing": _describe(self._bridge.now)}
             self._need_remote()
             pressed = 0
             for key in plan.keys:
@@ -235,9 +288,9 @@ class Tv:
             raise TvError(BAD_SHELF_KEY)
         async with self._lock:
             self._need_remote()
-            self._remote.open_link(f"tvbridge://open?k={quote(key, safe='')}")
             item = next((i for i in self._bridge.shelf if i.get("key") == key), None)
-            out = {"opened": key}
+            front = await self._open(f"tvbridge://open?k={quote(key, safe='')}")
+            out = {"opened": key, "front_app": front}
             if item and item.get("title"):
                 out["title"] = item["title"]
             return out
@@ -253,8 +306,8 @@ class Tv:
             link = check_link(url.strip())
         async with self._lock:
             self._need_remote()
-            self._remote.open_link(link)
-            return {"opened": link}
+            front = await self._open(link)
+            return {"opened": link, "front_app": front}
 
     async def lampa_search(self, query: str) -> dict:
         if not query.strip():

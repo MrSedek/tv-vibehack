@@ -262,6 +262,7 @@ class FakeRemote:
         self.sent: list[tuple] = []  # ("key", key, long) / ("text", text) / ("link", link)
         self.on_press = None  # callable(key) run after each press: lets a test change the screen
         self.on_link = None  # callable(link) run after each opened link
+        self.on_text = None  # callable(text) run after each typed text
         self.press_delay = 0.0  # how long each press takes: lets concurrent calls interleave
         self.started = 0
         self.stopped = 0
@@ -290,6 +291,8 @@ class FakeRemote:
     def type_text(self, text: str) -> None:
         self._need_online()
         self.sent.append(("text", text))
+        if self.on_text:
+            self.on_text(text)
 
     def open_link(self, link: str) -> None:
         self._need_online()
@@ -325,9 +328,18 @@ class FakeBridge:
         self.lampa_replies: deque[dict] = deque()
         self.runs = 0
         self.cancelled = False
+        # Scripted outcomes of run(), one per call: an exception to raise, or a text for `error`
+        # (a fatal stop, as the real client does after _Fatal). Empty: run until cancelled.
+        self.run_outcomes: list = []
 
     async def run(self) -> None:
         self.runs += 1
+        if self.run_outcomes:
+            outcome = self.run_outcomes.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            self.error = outcome
+            return
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
@@ -355,8 +367,7 @@ class FakeBridge:
 
     async def tell_tv_on(self) -> None:
         self._need()
-        self.calls.append(("tv_on",))
-        self.tv_on = True
+        self.calls.append(("tv_on",))  # like the real client: tv_on changes only by the bridge's push
 
     async def lampa_op(self, op: str, *, timeout: float = 7.0, **fields) -> dict:
         self._need()

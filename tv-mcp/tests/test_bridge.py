@@ -298,3 +298,15 @@ async def test_requests_when_offline_fail_fast(tmp_path):
         with pytest.raises(TvError, match=BRIDGE_OFFLINE):
             await call
     assert time.monotonic() - t0 < 0.5
+
+
+async def test_run_can_be_started_again(tmp_path, server, make_client):
+    """A second run() (after the first ended) waits for its own connection, not the old stop."""
+    c = await make_client(paired=False)
+    await asyncio.wait_for(make_client.tasks[0], 3)  # not paired: run() ends with an error
+    assert c.error == NEED_PAIR_BRIDGE and not await c.wait_connected(0.1)
+    save_state(tmp_path / "state", server)
+    c.error = None
+    make_client.tasks.append(asyncio.create_task(c.run()))
+    await asyncio.sleep(0)
+    assert await c.wait_connected(3)

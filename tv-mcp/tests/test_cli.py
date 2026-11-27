@@ -1,4 +1,7 @@
+import asyncio
 import json
+import logging
+import sys
 
 import pytest
 from androidtvremote2 import CannotConnect, ConnectionClosed, InvalidAuth
@@ -14,6 +17,7 @@ from tvmcp.errors import (
     REMOTE_PAIRED,
     STICK_OFFLINE,
     TvError,
+    state_dir_unavailable,
 )
 
 
@@ -127,3 +131,53 @@ def test_status_prints_json(monkeypatch, capsys):
     monkeypatch.setattr(cli, "REMOTE_WAIT_S", 0.05)
     assert cli.main(["status"]) == 1
     assert json.loads(capsys.readouterr().out)["links"] == {"remote": False, "bridge": False}
+
+
+def test_state_dir_errors_are_named(monkeypatch, capsys, tmp_path):
+    async def fake_pair(*a, **kw):
+        raise PermissionError(13, "Permission denied", str(tmp_path / "remote-cert.pem"))
+
+    monkeypatch.setattr(cli, "pair_remote", fake_pair)
+    assert cli.main(["pair-remote"]) == 1
+    err = capsys.readouterr().err
+    assert state_dir_unavailable(str(tmp_path / "remote-cert.pem"), "Permission denied") in err
+    assert STICK_OFFLINE not in err
+
+
+def test_pair_bridge_says_when_the_remote_needs_pairing(monkeypatch, capsys):
+    remote = FakeRemote(available=False)
+
+    async def start():  # connects in the background, then the stick refuses the certificate
+        remote.started += 1
+        asyncio.get_running_loop().call_later(0.05, setattr, remote, "needs_pair", True)
+
+    remote.start = start
+    monkeypatch.setattr(cli, "RemoteLink", lambda *a, **kw: remote)
+    assert cli.main(["pair-bridge"]) == 1
+    assert NEED_PAIR_REMOTE in capsys.readouterr().err
+
+
+def test_status_survives_a_crashing_remote(monkeypatch, capsys):
+    class Broken(FakeRemote):
+        async def start(self):
+            raise PermissionError(13, "Permission denied", "/state/remote-cert.pem")
+
+    remote, bridge = Broken(available=False), FakeBridge(connected=False)
+    monkeypatch.setattr(cli, "RemoteLink", lambda *a, **kw: remote)
+    monkeypatch.setattr(cli, "BridgeClient", lambda *a, **kw: bridge)
+    monkeypatch.setattr(cli, "REMOTE_WAIT_S", 0.05)
+    monkeypatch.setattr(cli, "STATUS_SETTLE_S", 0.0)
+    assert cli.main(["status"]) == 1
+    out = capsys.readouterr()
+    assert json.loads(out.out)["links"] == {"remote": False, "bridge": False}
+    assert "Traceback" not in out.err
+
+
+def test_one_line_formatter_drops_tracebacks():
+    try:
+        raise OSError("boom")
+    except OSError:
+        record = logging.LogRecord("tvmcp", logging.ERROR, __file__, 1, "start failed", None, sys.exc_info())
+    line = cli.OneLineFormatter("%(levelname)s %(message)s").format(record)
+    assert line == "ERROR start failed"
+    assert record.exc_info is not None  # other handlers still get the traceback

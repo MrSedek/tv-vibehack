@@ -107,6 +107,7 @@ class BridgeClient:
 
     async def run(self) -> None:
         delay = self._backoff[0]
+        self._stopped_ev.clear()  # run() may be started again after it ended
         try:
             while True:
                 try:

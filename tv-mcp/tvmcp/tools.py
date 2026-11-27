@@ -18,6 +18,7 @@ INSTRUCTIONS = (
 )
 
 Result = dict[str, Any]
+MAX_MEDIA_MS = 6 * 3600 * 1000  # seek and skip stay within six hours
 
 
 def _tv_errors(fn):
@@ -66,12 +67,13 @@ def build_server(tv: Tv) -> MCPServer:
         "tv_press",
         "Press remote keys on the stick, in order. Each step may repeat a key or hold it (long press). "
         "Do not use it for Lampa (use lampa_search, lampa_select, lampa_nav) or YouTube (use youtube). "
-        "Keys are refused on screens the owner handles himself (system settings, app store, Lampa "
-        "settings) and when the screen is unknown; then only media keys, BACK and HOME work. "
-        "The result says how many keys were pressed and why it stopped (refused).",
+        "On screens the owner handles himself (system settings, the app store, Lampa's settings) only "
+        "BACK and HOME work; on an unknown screen, or in Lampa while its plugin is offline, only media "
+        "keys, BACK and HOME. Every key is checked against the screen as it is at that moment. At most "
+        "60 presses per call. The result says how many keys were pressed and why it stopped (refused).",
     )
     async def tv_press(
-        steps: Annotated[list[KeyStep], Field(min_length=1, max_length=30, description="Keys to press, in order")],
+        steps: Annotated[list[KeyStep], Field(min_length=1, max_length=60, description="Keys to press, in order")],
     ) -> Result:
         return await tv.press(steps)
 
@@ -79,11 +81,11 @@ def build_server(tv: Tv) -> MCPServer:
         "tv_type",
         "Type text into the text field that has focus. Use only when a text field is surely selected "
         "(for example a search box you just opened). Optionally deletes characters first (clear) and "
-        "presses Enter after.",
+        "presses Enter after. The screen is checked again after deleting and before Enter.",
     )
     async def tv_type(
-        text: Annotated[str, Field(description="Text to type")],
-        clear: Annotated[int, Field(ge=0, le=100, description="Press DEL this many times first")] = 0,
+        text: Annotated[str, Field(max_length=500, description="Text to type")],
+        clear: Annotated[int, Field(ge=0, le=200, description="Press DEL this many times first")] = 0,
         enter: Annotated[bool, Field(description="Press Enter after typing")] = False,
     ) -> Result:
         return await tv.type(text, clear, enter)
@@ -107,7 +109,9 @@ def build_server(tv: Tv) -> MCPServer:
         "Open an app on the stick by its package name (see tv_apps). System settings and the app store "
         "cannot be opened. For YouTube use the youtube tool; for Lampa the lampa_* tools.",
     )
-    async def tv_open_app(package: Annotated[str, Field(description="Package name, e.g. com.example.app")]) -> Result:
+    async def tv_open_app(
+        package: Annotated[str, Field(max_length=255, description="Package name, e.g. com.example.app")],
+    ) -> Result:
         return await tv.open_app(package)
 
     @tool(
@@ -119,7 +123,12 @@ def build_server(tv: Tv) -> MCPServer:
     async def tv_media(
         action: Literal["play", "pause", "toggle", "seek", "skip", "next", "prev", "close"],
         ms: Annotated[
-            int | None, Field(description="seek: position in ms; skip: offset in ms, negative goes back")
+            int | None,
+            Field(
+                ge=-MAX_MEDIA_MS,
+                le=MAX_MEDIA_MS,
+                description="seek: position in ms; skip: offset in ms, negative goes back",
+            ),
         ] = None,
     ) -> Result:
         return await tv.media(action, ms)
@@ -133,7 +142,9 @@ def build_server(tv: Tv) -> MCPServer:
         return {"items": await tv.continue_list()}
 
     @tool("tv_continue", "Open an item from the continue-watching shelf by its key (see tv_continue_list).")
-    async def tv_continue(key: Annotated[str, Field(description="The item's key from tv_continue_list")]) -> Result:
+    async def tv_continue(
+        key: Annotated[str, Field(max_length=512, description="The item's key from tv_continue_list")],
+    ) -> Result:
         return await tv.continue_item(key)
 
     @tool(
@@ -142,8 +153,8 @@ def build_server(tv: Tv) -> MCPServer:
         "first result) or url (a YouTube link). Only YouTube links can be opened.",
     )
     async def youtube(
-        query: Annotated[str | None, Field(description="What to search for")] = None,
-        url: Annotated[str | None, Field(description="A youtube.com or youtu.be link")] = None,
+        query: Annotated[str | None, Field(max_length=200, description="What to search for")] = None,
+        url: Annotated[str | None, Field(max_length=2048, description="A youtube.com or youtu.be link")] = None,
         play: Annotated[bool, Field(description="With query: play the first result")] = False,
     ) -> Result:
         return await tv.youtube(query, url, play)
@@ -153,7 +164,7 @@ def build_server(tv: Tv) -> MCPServer:
         "Search in Lampa (the movie and series app); opens Lampa first if it is not in front. Returns "
         "Lampa's screen as text; then pick a result with lampa_select.",
     )
-    async def lampa_search(query: Annotated[str, Field(description="Title to search for")]) -> Result:
+    async def lampa_search(query: Annotated[str, Field(max_length=200, description="Title to search for")]) -> Result:
         return await tv.lampa_search(query)
 
     @tool(
@@ -171,8 +182,8 @@ def build_server(tv: Tv) -> MCPServer:
         "Watch, pick a source, a voice-over or an episode.",
     )
     async def lampa_select(
-        text: Annotated[str | None, Field(description="Item text")] = None,
-        index: Annotated[int | None, Field(ge=0, description="Item index from lampa_screen")] = None,
+        text: Annotated[str | None, Field(max_length=200, description="Item text")] = None,
+        index: Annotated[int | None, Field(ge=0, le=999, description="Item index from lampa_screen")] = None,
     ) -> Result:
         return await tv.lampa_select(text, index)
 

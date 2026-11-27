@@ -12,6 +12,7 @@ from tvmcp import tv as tv_mod
 from tvmcp.bridge import BridgeClient
 from tvmcp.config import load_config
 from tvmcp.errors import (
+    BAD_NOW,
     BAD_PACKAGE,
     BRIDGE_OFFLINE,
     FORBIDDEN_APP,
@@ -25,6 +26,7 @@ from tvmcp.errors import (
     NEED_PAIR_REMOTE,
     NOTHING_PLAYING,
     POWER_ON,
+    PRESS_TOO_MANY,
     STICK_OFFLINE,
     TV_ALREADY_OFF,
     TV_ALREADY_ON,
@@ -61,6 +63,12 @@ def make_cfg(tmp_path, **over):
     over.setdefault("app_settle_timeout_s", 0.05)
     over.setdefault("lampa_settle_s", 0.05)
     return dataclasses.replace(cfg, **over)
+
+
+@pytest.fixture(autouse=True)
+def short_waits(monkeypatch):
+    monkeypatch.setattr(tv_mod, "OPEN_SETTLE_S", 0.05)
+    monkeypatch.setattr(tv_mod, "VOLUME_SETTLE_S", 0.0)
 
 
 @pytest.fixture
@@ -220,7 +228,7 @@ async def test_lampa_settings_and_offline_rules(rig):
         r = await call(server, "tv_press", steps=[{"key": "MEDIA_PLAY_PAUSE"}, {"key": "HOME"}])
         assert r == {"pressed": 2, "refused": None}
         r = await call(server, "tv_type", text="abc")
-        assert r == {"typed": False, "refused": LAMPA_OFFLINE_KEYS}
+        assert r["typed"] is False and r["refused"] == LAMPA_OFFLINE_KEYS
 
 
 async def test_lampa_settle_after_enter(tmp_path):
@@ -255,7 +263,7 @@ async def test_unknown_front_app(rig):
 async def test_type_clears_types_and_enters(rig):
     remote, _, server = rig
     r = await call(server, "tv_type", text="Интерстеллар", clear=3, enter=True)
-    assert r == {"typed": True, "refused": None}
+    assert r == {"cleared": 3, "typed": True, "entered": True, "refused": None}
     assert remote.sent == [("key", "DEL", False)] * 3 + [("text", "Интерстеллар"), ("key", "ENTER", False)]
     remote.sent.clear()
     await call(server, "tv_type", text="abc")
@@ -263,7 +271,8 @@ async def test_type_clears_types_and_enters(rig):
     remote.sent.clear()
     remote.current_app = SETTINGS
     r = await call(server, "tv_type", text="1234", enter=True)
-    assert r == {"typed": False, "refused": FORBIDDEN_SCREEN} and remote.sent == []
+    assert r == {"cleared": 0, "typed": False, "entered": False, "refused": FORBIDDEN_SCREEN}
+    assert remote.sent == []
 
 
 async def test_volume(rig):
@@ -469,3 +478,147 @@ async def test_press_sequences_do_not_interleave(rig):
     # DEL, DEL, text must stay together too
     i = keys.index("DEL")
     assert keys[i : i + 3] == ["DEL", "DEL", "text"]
+
+
+# ---- fix round 1 -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("key", ["BACK", "HOME"])
+async def test_press_rechecks_after_back_or_home(rig, key):
+    """BACK can bring Settings back (HOME the store, after Install → Open): the next key sees it."""
+    remote, _, server = rig
+
+    def on_press(k):
+        if k == key:  # the push with the new front app lands a moment after the key
+            asyncio.get_running_loop().call_later(0.01, setattr, remote, "current_app", SETTINGS)
+
+    remote.on_press = on_press
+    r = await call(server, "tv_press", steps=[{"key": key}, {"key": "DPAD_DOWN"}, {"key": "ENTER"}])
+    assert r == {"pressed": 1, "refused": FORBIDDEN_SCREEN}
+    assert remote.keys() == [key]
+
+
+async def test_settle_only_when_more_keys_follow(tmp_path):
+    remote = FakeRemote()
+    server = build_server(Tv(make_cfg(tmp_path, app_settle_timeout_s=1.0), remote, FakeBridge()))
+    start = time.monotonic()
+    await call(server, "tv_press", steps=[{"key": "DPAD_DOWN"}, {"key": "ENTER"}])
+    await call(server, "tv_press", steps=[{"key": "BACK"}])
+    assert time.monotonic() - start < 0.5  # the last key does not wait for a change that never comes
+
+
+async def test_press_cap(rig):
+    remote, _, server = rig
+    with pytest.raises(ToolError, match=PRESS_TOO_MANY):
+        await server.call_tool("tv_press", {"steps": [{"key": "DPAD_UP", "times": 20}] * 3 + [{"key": "BACK"}]})
+    assert remote.sent == []
+    r = await call(server, "tv_press", steps=[{"key": "DPAD_UP", "times": 20}] * 3)
+    assert r == {"pressed": 60, "refused": None}
+
+
+async def test_type_rechecks_after_del_and_before_enter(rig):
+    remote, _, server = rig
+
+    def on_press(key):
+        if key == "DEL":  # DEL works as Back in WebView apps and leaves to Settings
+            asyncio.get_running_loop().call_later(0.01, setattr, remote, "current_app", SETTINGS)
+
+    remote.on_press = on_press
+    r = await call(server, "tv_type", text="1234", clear=2, enter=True)
+    assert r == {"cleared": 2, "typed": False, "entered": False, "refused": FORBIDDEN_SCREEN}
+    assert remote.sent == [("key", "DEL", False)] * 2
+
+    remote.on_press, remote.current_app = None, LAUNCHER
+    remote.sent.clear()
+    remote.on_text = lambda text: setattr(remote, "current_app", SETTINGS)
+    r = await call(server, "tv_type", text="1234", enter=True)
+    assert r == {"cleared": 0, "typed": True, "entered": False, "refused": FORBIDDEN_SCREEN}
+    assert remote.sent == [("text", "1234")]
+
+
+async def test_press_sequences_with_settle_keys_do_not_interleave(rig):
+    """The lock holds across the settle wait after ENTER, not only across the presses."""
+    remote, _, server = rig
+    ups = server.call_tool("tv_press", {"steps": [{"key": "DPAD_UP"}, {"key": "ENTER"}, {"key": "DPAD_UP"}]})
+    downs = server.call_tool("tv_press", {"steps": [{"key": "DPAD_DOWN"}, {"key": "ENTER"}, {"key": "DPAD_DOWN"}]})
+    await asyncio.gather(ups, downs)
+    assert remote.keys() in (
+        ["DPAD_UP", "ENTER", "DPAD_UP", "DPAD_DOWN", "ENTER", "DPAD_DOWN"],
+        ["DPAD_DOWN", "ENTER", "DPAD_DOWN", "DPAD_UP", "ENTER", "DPAD_UP"],
+    )
+
+
+@pytest.mark.parametrize(
+    "tool, args",
+    [
+        ("tv_open_app", {"package": "com.example.app"}),
+        ("tv_continue", {"key": "tmdb:tv:1399"}),
+        ("youtube", {"query": "lofi"}),
+    ],
+)
+async def test_opening_holds_the_lock_until_the_new_app_is_in_front(rig, monkeypatch, tool, args):
+    monkeypatch.setattr(tv_mod, "OPEN_SETTLE_S", 1.0)
+    remote, bridge, server = rig
+    bridge.lampa = LampaView(connected=False, settings=False)
+    # Whatever opens, its push comes a moment later: here Lampa with its plugin not yet connected.
+    remote.on_link = lambda link: asyncio.get_running_loop().call_later(
+        0.05, setattr, remote, "current_app", LAMPA
+    )
+    opened = asyncio.create_task(server.call_tool(tool, args))
+    await asyncio.sleep(0)
+    pressed = await call(server, "tv_press", steps=[{"key": "DPAD_DOWN"}])
+    assert pressed == {"pressed": 0, "refused": LAMPA_OFFLINE_KEYS}
+    assert (await opened).structured_content["front_app"] == LAMPA
+
+
+async def test_volume_waits_for_the_push(rig, monkeypatch):
+    monkeypatch.setattr(tv_mod, "VOLUME_SETTLE_S", 0.2)
+    remote, _, server = rig
+    remote.volume = {"level": 5, "max": 15, "muted": False}
+    remote.on_press = lambda key: asyncio.get_running_loop().call_later(
+        0.05, setattr, remote, "volume", {"level": 6, "max": 15, "muted": False}
+    )
+    r = await call(server, "tv_volume", action="up")
+    assert r["volume"]["level"] == 6
+
+
+async def test_status_survives_malformed_now(rig):
+    _, bridge, server = rig
+    bridge.now = {"state": "playing", "app": "x", "can": 5}  # `can` must be a list
+    st = await call(server, "tv_status")
+    assert st["playing"] == {"source": None} and BAD_NOW in st["problems"]
+
+
+async def test_lampa_offline_bridge_opens_nothing(rig):
+    remote, bridge, server = rig
+    bridge.connected = False
+    for tool, args in (("lampa_search", {"query": "x"}), ("lampa_nav", {"direction": "up"}),
+                       ("lampa_select", {"index": 0})):
+        with pytest.raises(ToolError, match=BRIDGE_OFFLINE):
+            await server.call_tool(tool, args)
+    assert remote.sent == []
+
+
+@pytest.mark.parametrize(
+    "tool, args",
+    [
+        ("tv_type", {"text": "я" * 501}),
+        ("tv_type", {"text": "a", "clear": 201}),
+        ("tv_press", {"steps": [{"key": "D" * 33}]}),
+        ("tv_volume", {"action": "up", "steps": 21}),
+        ("tv_open_app", {"package": "a." + "b" * 254}),
+        ("tv_media", {"action": "seek", "ms": 21_600_001}),
+        ("tv_media", {"action": "skip", "ms": -21_600_001}),
+        ("tv_continue", {"key": "k" * 513}),
+        ("youtube", {"query": "q" * 201}),
+        ("youtube", {"url": "https://youtu.be/" + "x" * 2040}),
+        ("lampa_search", {"query": "q" * 201}),
+        ("lampa_select", {"text": "t" * 201}),
+    ],
+)
+async def test_arguments_are_bounded(rig, tool, args):
+    remote, bridge, server = rig
+    with pytest.raises(ToolError) as e:
+        await server.call_tool(tool, args)
+    assert len(str(e.value)) < 600  # the oversized input is not echoed back
+    assert remote.sent == [] and bridge.calls == []

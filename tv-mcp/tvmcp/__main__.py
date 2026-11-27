@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import sys
+from pathlib import Path
 
 from androidtvremote2 import CannotConnect, ConnectionClosed, InvalidAuth
 
@@ -16,6 +17,7 @@ from .bridge import BridgeClient, pair_bridge
 from .config import Config, load_config
 from .errors import (
     BRIDGE_PAIRED,
+    NEED_PAIR_REMOTE,
     PAIR_ABORTED,
     PAIR_CODE_PROMPT,
     PAIR_FAILED,
@@ -23,6 +25,7 @@ from .errors import (
     REMOTE_PAIRED,
     STICK_OFFLINE,
     TvError,
+    state_dir_unavailable,
 )
 from .remote import RemoteLink, pair_remote
 from .tv import Tv
@@ -31,6 +34,15 @@ log = logging.getLogger("tvmcp")
 
 REMOTE_WAIT_S = 10.0  # how long a one-off command waits for the Remote link
 STATUS_SETTLE_S = 0.5  # after connecting, the bridge pushes its state right away
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
+class OneLineFormatter(logging.Formatter):
+    """Log records without tracebacks: one-off commands print short lines, not stack dumps."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        bare = logging.makeLogRecord({**record.__dict__, "exc_info": None, "exc_text": None, "stack_info": None})
+        return super().format(bare)
 
 
 def _read_code() -> str:
@@ -56,7 +68,7 @@ async def _pair_bridge(cfg: Config) -> int:
     try:
         await remote.start()
         if not await _wait_available(remote, REMOTE_WAIT_S):
-            raise TvError(STICK_OFFLINE)
+            raise TvError(NEED_PAIR_REMOTE if remote.needs_pair else STICK_OFFLINE)
 
         async def open_link(link: str) -> None:
             remote.open_link(link)
@@ -79,10 +91,13 @@ async def _status(cfg: Config) -> int:
     return 0 if all(st["links"].values()) else 1
 
 
-def _short(e: BaseException) -> str:
+def _short(e: BaseException, state_dir: Path) -> str:
     """A one-line message for a failure of a one-off command."""
     if isinstance(e, TvError):
         return str(e)
+    # A file error is about our state directory, not the network (socket errors carry no file name).
+    if isinstance(e, OSError) and (e.filename is not None or isinstance(e, PermissionError)):
+        return state_dir_unavailable(str(e.filename or state_dir), e.strerror or str(e))
     if isinstance(e, InvalidAuth):
         return PAIR_WRONG_CODE
     if isinstance(e, (ConnectionClosed, EOFError, KeyboardInterrupt)):
@@ -102,10 +117,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     serving = args.command == "serve"
-    logging.basicConfig(
-        level=logging.INFO if serving else logging.WARNING,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter(LOG_FORMAT) if serving else OneLineFormatter(LOG_FORMAT))
+    logging.basicConfig(level=logging.INFO if serving else logging.WARNING, handlers=[handler])
     try:
         cfg = load_config(os.environ, need_token=serving)
     except TvError as e:
@@ -123,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(run(cfg))
     except (Exception, KeyboardInterrupt) as e:
         log.debug("%s failed", args.command, exc_info=True)
-        print(_short(e), file=sys.stderr)
+        print(_short(e, cfg.state_dir), file=sys.stderr)
         return 1
 
 

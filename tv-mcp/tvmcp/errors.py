@@ -45,6 +45,8 @@ BAD_SHELF_KEY = "не указан элемент полки: возьми key �
 EMPTY_QUERY = "пустой поисковый запрос"
 YOUTUBE_ONE_OF = "нужно ровно одно: query или url"
 LAMPA_SELECT_ONE_OF = "нужно ровно одно: text или index"
+PRESS_TOO_MANY = "за один вызов — не больше 60 нажатий"
+BAD_NOW = "мост прислал непонятное состояние плеера"
 
 # Command line
 PAIR_CODE_PROMPT = "Код с экрана ТВ: "
@@ -53,6 +55,10 @@ BRIDGE_PAIRED = "мост сопряжён"
 PAIR_WRONG_CODE = "код не подошёл: запусти сопряжение ещё раз"
 PAIR_ABORTED = "сопряжение прервано"
 PAIR_FAILED = "сопряжение не удалось"
+
+
+def state_dir_unavailable(path: str, reason: str) -> str:
+    return f"папка состояния недоступна: {path}: {reason}"
 
 
 def unknown_action(action: str) -> str:

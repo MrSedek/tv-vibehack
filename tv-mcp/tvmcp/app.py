@@ -88,8 +88,32 @@ async def keep_remote(remote: RemoteLink, *, backoff: tuple[float, float] = (1.0
                 log.warning("Remote service: %s", e)
                 return
             log.warning("Remote service did not start: %s; retrying in %.0f s", e, delay)
-        except Exception:
-            log.exception("Remote service did not start; retrying in %.0f s", delay)
+        except Exception as e:
+            # The reason is in the message too: one-off commands log without tracebacks.
+            log.exception("Remote service did not start (%s: %s); retrying in %.0f s", type(e).__name__, e, delay)
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, backoff[1])
+
+
+async def keep_bridge(bridge: BridgeClient, *, backoff: tuple[float, float] = (1.0, 30.0)) -> None:
+    """Run the bridge client; restart it if it crashes, unless it stopped for good (`bridge.error`).
+
+    The client retries lost connections itself; this only covers an exception escaping run().
+    """
+    delay = backoff[0]
+    loop = asyncio.get_running_loop()
+    while True:
+        started = loop.time()
+        try:
+            await bridge.run()
+        except Exception as e:
+            log.exception("bridge client crashed (%s: %s)", type(e).__name__, e)
+        if bridge.error:  # needs pairing or the certificate changed: retrying cannot help
+            log.warning("bridge: %s", bridge.error)
+            return
+        if loop.time() - started > backoff[1]:
+            delay = backoff[0]  # it ran fine for a while: this is a fresh failure
+        log.warning("restarting the bridge client in %.0f s", delay)
         await asyncio.sleep(delay)
         delay = min(delay * 2, backoff[1])
 
@@ -98,7 +122,7 @@ async def keep_remote(remote: RemoteLink, *, backoff: tuple[float, float] = (1.0
 async def running_links(remote: RemoteLink, bridge: BridgeClient) -> AsyncIterator[None]:
     """Keep the Remote link and the bridge client running in the background while inside."""
     remote_task = asyncio.create_task(keep_remote(remote))
-    bridge_task = asyncio.create_task(bridge.run())
+    bridge_task = asyncio.create_task(keep_bridge(bridge))
     try:
         yield
     finally:

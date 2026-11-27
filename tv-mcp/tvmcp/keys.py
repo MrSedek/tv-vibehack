@@ -15,7 +15,8 @@ MEDIA_KEYS = frozenset(
     }
 )
 ALWAYS_ALLOWED = frozenset({"BACK", "HOME"})
-SETTLE_KEYS = frozenset({"DPAD_CENTER", "ENTER"})
+# Keys that may change the screen: before the next key, wait for the front app to settle.
+SETTLE_KEYS = frozenset({"DPAD_CENTER", "ENTER", "BACK", "HOME"})
 PRESSABLE = NAV_KEYS | MEDIA_KEYS
 
 

@@ -1,7 +1,7 @@
 import pytest
 
 from tvmcp.errors import TvError
-from tvmcp.keys import ALWAYS_ALLOWED, PRESSABLE, normalize_key
+from tvmcp.keys import ALWAYS_ALLOWED, PRESSABLE, SETTLE_KEYS, normalize_key
 
 
 def test_normalize():
@@ -20,3 +20,5 @@ def test_rejected(name):
 def test_sets():
     assert ALWAYS_ALLOWED == {"BACK", "HOME"}
     assert "BACK" in PRESSABLE and "MEDIA_STOP" in PRESSABLE
+    # BACK and HOME can bring back Settings or the store, so they settle like Enter
+    assert SETTLE_KEYS == {"DPAD_CENTER", "ENTER", "BACK", "HOME"}

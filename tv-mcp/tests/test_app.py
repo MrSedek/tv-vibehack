@@ -6,9 +6,9 @@ from starlette.testclient import TestClient
 
 from tests.fakes import FakeBridge, FakeRemote
 from tvmcp import app as app_mod
-from tvmcp.app import build_app, build_service, keep_remote
+from tvmcp.app import build_app, build_service, keep_bridge, keep_remote
 from tvmcp.config import load_config
-from tvmcp.errors import NEED_PAIR_REMOTE, TvError
+from tvmcp.errors import BRIDGE_CERT_CHANGED, NEED_PAIR_REMOTE, TvError
 from tvmcp.tools import build_server
 from tvmcp.tv import Tv
 
@@ -132,3 +132,26 @@ def test_serve_binds_the_configured_address(tmp_path, monkeypatch):
     )
     asyncio.run(app_mod.serve(c))
     assert seen["host"] == "127.0.0.1" and seen["port"] == 8123 and seen["served"]
+
+
+@pytest.mark.anyio
+async def test_keep_bridge_restarts_a_crashed_client():
+    bridge = FakeBridge()
+    bridge.run_outcomes = [RuntimeError("boom"), ValueError("again")]
+    task = asyncio.create_task(keep_bridge(bridge, backoff=(0.01, 0.02)))
+    for _ in range(200):
+        if bridge.runs == 3:
+            break
+        await asyncio.sleep(0.01)
+    assert bridge.runs == 3 and not task.done()  # the third run() is the long-lived one
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert bridge.cancelled
+
+
+@pytest.mark.anyio
+async def test_keep_bridge_stops_when_retrying_cannot_help():
+    bridge = FakeBridge()
+    bridge.run_outcomes = [RuntimeError("boom"), BRIDGE_CERT_CHANGED]
+    await asyncio.wait_for(keep_bridge(bridge, backoff=(0.01, 0.02)), 2)
+    assert bridge.runs == 2 and bridge.error == BRIDGE_CERT_CHANGED

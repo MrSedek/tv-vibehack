@@ -23,6 +23,7 @@ Used by the plugin:
 import argparse
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -117,8 +118,12 @@ def parse_command(data):
 
 
 def read_static(name):
-    with open(os.path.join(HERE, name), "rb") as f:
+    # web/ is shared with the TV bridge, which serves the same plugin from its assets
+    with open(os.path.join(HERE, "web", name), "rb") as f:
         return f.read()
+
+
+HOST_RE = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](:\d{1,5})?$")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -154,8 +159,9 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(raw.decode("utf-8"))
 
     def _base_url(self):
-        host = self.headers.get("Host")
-        if not host:
+        # The Host header goes into a JS string literal, so only plain host[:port] is taken.
+        host = self.headers.get("Host") or ""
+        if not HOST_RE.match(host):
             addr, port = self.server.server_address[:2]
             host = "%s:%d" % (addr, port)
         return "http://" + host
@@ -169,6 +175,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        # Lampa's page comes from the internet and calls this server on the home network.
+        self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Access-Control-Max-Age", "86400")
         self.end_headers()
 

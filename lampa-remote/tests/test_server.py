@@ -104,6 +104,7 @@ class ServerTest(unittest.TestCase):
         status, headers, _ = self.call("OPTIONS", "/state")
         self.assertEqual(status, 204)
         self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
+        self.assertEqual(headers["Access-Control-Allow-Private-Network"], "true")
         _, headers, _ = self.call("GET", "/now")
         self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
 
@@ -113,6 +114,12 @@ class ServerTest(unittest.TestCase):
             js = r.read().decode()
             self.assertIn("javascript", r.headers["Content-Type"])
         self.assertIn("'http://nas.local:8765'", js)
+        # A Host that isn't plain host[:port] never reaches the JS string.
+        req = urllib.request.Request(self.base + "/plugin.js", headers={"Host": "x';alert(1);'"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            js = r.read().decode()
+        self.assertNotIn("alert", js)
+        self.assertIn("'%s'" % self.base, js)
 
     def test_remote_page_and_404(self):
         status, headers, body = self.call("GET", "/")

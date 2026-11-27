@@ -1,0 +1,32 @@
+"""TvError and all user-facing texts of the MCP server (verbatim)."""
+
+
+class TvError(Exception):
+    """An error whose message is shown to the user as is."""
+
+
+FORBIDDEN_SCREEN = "на экране системные настройки — это владелец делает сам с пульта"
+FORBIDDEN_APP = "системные настройки и магазин владелец открывает сам с пульта"
+LAMPA_SETTINGS = "в Lampa открыты настройки — это владелец делает сам с пульта"
+LAMPA_OFFLINE_KEYS = (
+    "плагин Lampa не на связи: в Lampa доступны только медиаклавиши, «Назад» и «Домой»"
+)
+UNKNOWN_SCREEN = (
+    "не знаю, что на экране: доступны только медиаклавиши, «Назад» и «Домой»"
+)
+POWER_ON = "ТВ включится примерно через 4 секунды"
+STICK_OFFLINE = (
+    "стик не в сети: ТВ выключен, а keep_awake выключен, или стик обесточен"
+)
+BRIDGE_OFFLINE = "бридж не отвечает"
+BRIDGE_CERT_CHANGED = "сертификат бриджа изменился: нужно заново tvmcp pair-bridge"
+NEED_PAIR_BRIDGE = "нужно сопряжение: tvmcp pair-bridge"
+NEED_PAIR_REMOTE = "нужно сопряжение: tvmcp pair-remote"
+NOTHING_PLAYING = "сейчас ничего не играет"
+LAMPA_PLUGIN_OFFLINE = "плагин Lampa не на связи: открой Lampa или перезапусти её"
+LAMPA_NO_ANSWER = "Lampa не ответила: возможно, она не на переднем плане"
+LAMPA_NOT_IN_FRONT = "Lampa не на экране"
+CLOSE_ONLY_LAMPA = "закрыть плеер умеет только Lampa"
+TV_ON_NOTE = (
+    "Если ТВ включили своим пультом, tv_on остаётся false, пока что-нибудь не заиграет."
+)

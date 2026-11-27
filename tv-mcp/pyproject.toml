@@ -1,0 +1,26 @@
+[project]
+name = "tvmcp"
+version = "0.1.0"
+description = "MCP server that drives an Android TV stick"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp",
+    "androidtvremote2==0.3.2",
+    "uvicorn",
+]
+
+[project.scripts]
+tvmcp = "tvmcp.__main__:main"
+
+[dependency-groups]
+dev = ["pytest", "anyio"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tvmcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

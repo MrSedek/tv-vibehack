@@ -264,3 +264,20 @@ async def test_pair_remote_already_paired(tmp_path):
 
     await pair_remote("10.0.0.5", tmp_path, "tv-mcp", lambda: "0000", factory=factory)
     assert not made[0].pairing_started and made[0].disconnected
+
+
+async def test_needs_pair_is_public_and_set_when_start_refuses(tmp_path):
+    for setup in (lambda f: setattr(f, "new_cert", True), lambda f: f.connect_results.append(InvalidAuth())):
+        link, made = make(tmp_path, setup)
+        assert link.needs_pair is False
+        with pytest.raises(TvError, match=NEED_PAIR_REMOTE):
+            await link.start()
+        assert link.needs_pair is True
+        with pytest.raises(TvError, match=NEED_PAIR_REMOTE):
+            await link.press("HOME")
+    link, made = make(tmp_path)
+    await link.start()
+    assert link.needs_pair is False
+    made[0].invalid_auth_callback()
+    assert link.needs_pair is True
+    await link.stop()

@@ -1,0 +1,471 @@
+import asyncio
+import dataclasses
+import json
+import time
+
+import pytest
+from androidtvremote2 import CannotConnect
+from mcp.server.mcpserver.exceptions import ToolError
+
+from tests.fakes import FakeAndroidTVRemote, FakeBridge, FakeRemote
+from tvmcp import tv as tv_mod
+from tvmcp.bridge import BridgeClient
+from tvmcp.config import load_config
+from tvmcp.errors import (
+    BAD_PACKAGE,
+    BRIDGE_OFFLINE,
+    FORBIDDEN_APP,
+    FORBIDDEN_SCREEN,
+    LAMPA_NOT_IN_FRONT,
+    LAMPA_OFFLINE_KEYS,
+    LAMPA_PLUGIN_OFFLINE,
+    LAMPA_SELECT_ONE_OF,
+    LAMPA_SETTINGS,
+    NEED_PAIR_BRIDGE,
+    NEED_PAIR_REMOTE,
+    NOTHING_PLAYING,
+    POWER_ON,
+    STICK_OFFLINE,
+    TV_ALREADY_OFF,
+    TV_ALREADY_ON,
+    TV_ON_NOTE,
+    UNKNOWN_SCREEN,
+    YOUTUBE_ONE_OF,
+)
+from tvmcp.guard import LampaView
+from tvmcp.remote import RemoteLink
+from tvmcp.tools import build_server
+from tvmcp.tv import Tv
+
+pytestmark = pytest.mark.anyio
+
+LAMPA = "top.rootu.lampa"
+SETTINGS = "com.android.tv.settings"
+LAUNCHER = "com.example.launcher"
+
+TOOL_NAMES = {
+    "tv_status", "tv_power", "tv_press", "tv_type", "tv_volume", "tv_apps", "tv_open_app",
+    "tv_media", "tv_continue_list", "tv_continue", "youtube", "lampa_search", "lampa_screen",
+    "lampa_select", "lampa_nav",
+}
+
+LAMPA_NOW = {
+    "state": "playing", "app": LAMPA, "label": "Lampa", "title": "Ганнибал",
+    "subtitle": "S1 / Серия 2", "pos": 61000, "dur": 2580000, "can": ["pause", "seek", "skip", "next"],
+}
+HDREZKA_NOW = {"state": "playing", "app": "com.hdrezka", "label": "HDrezka", "keys": True}
+
+
+def make_cfg(tmp_path, **over):
+    cfg = load_config({"TV_HOST": "10.0.0.5", "STATE_DIR": str(tmp_path)}, need_token=False)
+    over.setdefault("app_settle_timeout_s", 0.05)
+    over.setdefault("lampa_settle_s", 0.05)
+    return dataclasses.replace(cfg, **over)
+
+
+@pytest.fixture
+def rig(tmp_path):
+    remote, bridge = FakeRemote(), FakeBridge()
+    tv = Tv(make_cfg(tmp_path), remote, bridge)
+    return remote, bridge, build_server(tv)
+
+
+async def call(server, name, **args):
+    result = await server.call_tool(name, args)
+    assert not result.is_error, result
+    return result.structured_content
+
+
+async def test_tool_names(rig):
+    _, _, server = rig
+    tools = await server.list_tools()
+    assert {t.name for t in tools} == TOOL_NAMES
+    assert all(t.description for t in tools)
+    desc = {t.name: t.description for t in tools}
+    assert "first" in desc["tv_status"].lower() and "tv_on" in desc["tv_status"]
+    assert "lampa_" in desc["tv_press"] and "youtube" in desc["tv_press"]
+    assert "selected" in desc["tv_type"] or "focus" in desc["tv_type"]
+    assert "stick" in desc["tv_volume"].lower()
+
+
+async def test_status_shows_lampa(rig):
+    remote, bridge, server = rig
+    remote.current_app = LAMPA
+    remote.volume = {"level": 5, "max": 15, "muted": False}
+    bridge.now = dict(LAMPA_NOW)
+    bridge.tv_on = True
+    bridge.lampa = LampaView(connected=True, settings=False)
+    st = await call(server, "tv_status")
+    assert st["front_app"] == LAMPA
+    assert st["playing"]["title"] == "Ганнибал"
+    assert st["playing"]["subtitle"] == "S1 / Серия 2"
+    assert st["playing"]["source"] == "session"
+    assert st["lampa"] == {"connected": True, "settings": False}
+    assert st["tv_on"] is True and st["volume"]["level"] == 5
+    assert st["links"] == {"remote": True, "bridge": True}
+    assert st["problems"] == []
+    assert st["note"] == TV_ON_NOTE
+
+
+async def test_status_lists_problems(rig):
+    remote, bridge, server = rig
+    remote.available, remote.needs_pair = False, True
+    bridge.connected, bridge.error = False, NEED_PAIR_BRIDGE
+    st = await call(server, "tv_status")
+    assert st["links"] == {"remote": False, "bridge": False}
+    assert NEED_PAIR_BRIDGE in st["problems"] and NEED_PAIR_REMOTE in st["problems"]
+    assert st["lampa"] == {"connected": False, "settings": False}
+    assert st["playing"] == {"source": None}
+
+
+async def test_power_on_when_already_on_presses_nothing(rig):
+    remote, bridge, server = rig
+    bridge.tv_on = True
+    r = await call(server, "tv_power", on=True)
+    assert r["pressed"] is None and r["message"] == TV_ALREADY_ON
+    assert remote.sent == [] and bridge.calls == []
+
+
+async def test_power_on_presses_home_or_power_and_tells_bridge(rig):
+    remote, bridge, server = rig
+    bridge.tv_on = False
+    remote.is_on = True  # the stick's screen is on: Home wakes the TV through CEC
+    r = await call(server, "tv_power", on=True)
+    assert r == {"pressed": "HOME", "message": POWER_ON}
+    assert remote.keys() == ["HOME"] and ("tv_on",) in bridge.calls
+    bridge.tv_on, remote.is_on = False, False
+    r = await call(server, "tv_power", on=True)
+    assert r["pressed"] == "POWER" and remote.keys() == ["HOME", "POWER"]
+    # The TV turns on even when the bridge is away: its tv flag is only a hint.
+    bridge.connected, bridge.tv_on, remote.is_on = False, None, False
+    r = await call(server, "tv_power", on=True)
+    assert r["message"] == POWER_ON
+
+
+async def test_power_off_and_offline(rig):
+    remote, bridge, server = rig
+    remote.is_on = True
+    r = await call(server, "tv_power", on=False)
+    assert r["pressed"] == "POWER" and remote.keys() == ["POWER"]
+    remote.is_on = False  # already asleep: Power would wake it up
+    r = await call(server, "tv_power", on=False)
+    assert r["pressed"] is None and r["message"] == TV_ALREADY_OFF
+    assert remote.keys() == ["POWER"]
+    remote.available = False
+    remote.is_on = None
+    with pytest.raises(ToolError, match=STICK_OFFLINE):
+        await server.call_tool("tv_power", {"on": True})
+    remote.needs_pair = True
+    with pytest.raises(ToolError, match=NEED_PAIR_REMOTE):
+        await server.call_tool("tv_power", {"on": False})
+
+
+async def test_press_keys_times_long_and_names(rig):
+    remote, _, server = rig
+    r = await call(server, "tv_press", steps=[
+        {"key": "dpad_down", "times": 3}, {"key": "KEYCODE_BACK", "long": True}, {"key": " home "},
+    ])
+    assert r == {"pressed": 5, "refused": None}
+    assert remote.sent == [("key", "DPAD_DOWN", False)] * 3 + [("key", "BACK", True), ("key", "HOME", False)]
+
+
+async def test_press_unknown_key_presses_nothing(rig):
+    remote, _, server = rig
+    with pytest.raises(ToolError, match="неизвестная клавиша"):
+        await server.call_tool("tv_press", {"steps": [{"key": "DPAD_UP"}, {"key": "POWER"}]})
+    assert remote.sent == []
+    with pytest.raises(ToolError):
+        await server.call_tool("tv_press", {"steps": [{"key": "DPAD_UP", "times": 21}]})
+    assert remote.sent == []
+
+
+async def test_press_refused_in_system_settings(rig):
+    remote, _, server = rig
+    remote.current_app = SETTINGS
+    r = await call(server, "tv_press", steps=[{"key": "DPAD_DOWN"}])
+    assert r == {"pressed": 0, "refused": FORBIDDEN_SCREEN} and remote.sent == []
+    r = await call(server, "tv_press", steps=[{"key": "MEDIA_PLAY_PAUSE"}])
+    assert r["refused"] == FORBIDDEN_SCREEN
+    r = await call(server, "tv_press", steps=[{"key": "BACK"}, {"key": "HOME"}])
+    assert r == {"pressed": 2, "refused": None}
+
+
+async def test_press_stops_when_settings_open_after_enter(rig):
+    remote, _, server = rig
+
+    def on_press(key):
+        if key == "ENTER":  # the selected tile opens the system settings, a moment later
+            asyncio.get_running_loop().call_later(0.01, setattr, remote, "current_app", SETTINGS)
+
+    remote.on_press = on_press
+    r = await call(server, "tv_press", steps=[{"key": "ENTER"}, {"key": "DPAD_DOWN", "times": 2}])
+    assert r == {"pressed": 1, "refused": FORBIDDEN_SCREEN}
+    assert remote.keys() == ["ENTER"]
+
+
+async def test_lampa_settings_and_offline_rules(rig):
+    remote, bridge, server = rig
+    remote.current_app = LAMPA
+    bridge.lampa = LampaView(connected=True, settings=True)
+    r = await call(server, "tv_press", steps=[{"key": "DPAD_DOWN"}])
+    assert r == {"pressed": 0, "refused": LAMPA_SETTINGS}
+    r = await call(server, "tv_press", steps=[{"key": "MEDIA_PAUSE"}])
+    assert r["refused"] == LAMPA_SETTINGS
+    assert (await call(server, "tv_press", steps=[{"key": "BACK"}]))["pressed"] == 1
+
+    for view in (LampaView(connected=False, settings=False), None):
+        bridge.lampa = view
+        r = await call(server, "tv_press", steps=[{"key": "DPAD_LEFT"}])
+        assert r == {"pressed": 0, "refused": LAMPA_OFFLINE_KEYS}
+        r = await call(server, "tv_press", steps=[{"key": "MEDIA_PLAY_PAUSE"}, {"key": "HOME"}])
+        assert r == {"pressed": 2, "refused": None}
+        r = await call(server, "tv_type", text="abc")
+        assert r == {"typed": False, "refused": LAMPA_OFFLINE_KEYS}
+
+
+async def test_lampa_settle_after_enter(tmp_path):
+    """After Enter in Lampa the server waits for the plugin's state, past the app-change wait."""
+    remote, bridge = FakeRemote(current_app=LAMPA), FakeBridge()
+    bridge.lampa = LampaView(connected=True, settings=False)
+    server = build_server(Tv(make_cfg(tmp_path, app_settle_timeout_s=0.02, lampa_settle_s=0.3), remote, bridge))
+
+    def on_press(key):
+        if key == "ENTER":  # Lampa's settings open; the plugin reports it after the app-change wait
+            asyncio.get_running_loop().call_later(
+                0.1, setattr, bridge, "lampa", LampaView(connected=True, settings=True)
+            )
+
+    remote.on_press = on_press
+    r = await call(server, "tv_press", steps=[{"key": "ENTER"}, {"key": "DPAD_DOWN"}])
+    assert r == {"pressed": 1, "refused": LAMPA_SETTINGS}
+
+
+async def test_unknown_front_app(rig):
+    remote, _, server = rig
+    for app in (None, "", "  "):
+        remote.current_app = app
+        r = await call(server, "tv_press", steps=[{"key": "DPAD_UP"}])
+        assert r == {"pressed": 0, "refused": UNKNOWN_SCREEN}
+        r = await call(server, "tv_press", steps=[{"key": "MEDIA_PAUSE"}, {"key": "BACK"}, {"key": "HOME"}])
+        assert r == {"pressed": 3, "refused": None}
+        r = await call(server, "tv_type", text="x")
+        assert r["refused"] == UNKNOWN_SCREEN
+
+
+async def test_type_clears_types_and_enters(rig):
+    remote, _, server = rig
+    r = await call(server, "tv_type", text="Интерстеллар", clear=3, enter=True)
+    assert r == {"typed": True, "refused": None}
+    assert remote.sent == [("key", "DEL", False)] * 3 + [("text", "Интерстеллар"), ("key", "ENTER", False)]
+    remote.sent.clear()
+    await call(server, "tv_type", text="abc")
+    assert remote.sent == [("text", "abc")]
+    remote.sent.clear()
+    remote.current_app = SETTINGS
+    r = await call(server, "tv_type", text="1234", enter=True)
+    assert r == {"typed": False, "refused": FORBIDDEN_SCREEN} and remote.sent == []
+
+
+async def test_volume(rig):
+    remote, _, server = rig
+    await call(server, "tv_volume", action="up", steps=3)
+    await call(server, "tv_volume", action="mute", steps=4)
+    await call(server, "tv_volume", action="down")
+    assert remote.keys() == ["VOLUME_UP"] * 3 + ["VOLUME_MUTE", "VOLUME_DOWN"]
+
+
+async def test_apps_and_continue(rig):
+    remote, bridge, server = rig
+    assert (await call(server, "tv_apps"))["apps"] == bridge.apps
+    bridge.shelf = [{"key": "tmdb:tv:1399", "title": "Игра престолов"}]
+    assert (await call(server, "tv_continue_list"))["items"] == bridge.shelf
+    r = await call(server, "tv_continue", key="tmdb:tv:1399")
+    assert remote.sent == [("link", "tvbridge://open?k=tmdb%3Atv%3A1399")]
+    assert r["title"] == "Игра престолов"
+    with pytest.raises(ToolError):
+        await server.call_tool("tv_continue", {"key": "  "})
+
+
+async def test_open_app_refuses_play_store(rig):
+    remote, _, server = rig
+    with pytest.raises(ToolError, match=FORBIDDEN_APP):
+        await server.call_tool("tv_open_app", {"package": "com.android.vending"})
+    with pytest.raises(ToolError, match=FORBIDDEN_APP):
+        await server.call_tool("tv_open_app", {"package": " com.android.tv.settings "})
+    for bad in ("", "   ", "com.example&k=1", "tvbridge://open"):
+        with pytest.raises(ToolError, match=BAD_PACKAGE):
+            await server.call_tool("tv_open_app", {"package": bad})
+    assert remote.sent == []
+    await call(server, "tv_open_app", package="com.example.app")
+    assert remote.sent == [("link", "tvbridge://open?app=com.example.app")]
+
+
+async def test_media_routes(rig):
+    remote, bridge, server = rig
+    bridge.now = dict(LAMPA_NOW)
+    r = await call(server, "tv_media", action="pause")
+    assert bridge.calls[-1] == ("ctl", "pause", None) and r["playing"]["title"] == "Ганнибал"
+    await call(server, "tv_media", action="close")
+    assert bridge.calls[-1] == ("ctl", "close", None)
+    await call(server, "tv_media", action="seek", ms=90000)
+    assert bridge.calls[-1] == ("ctl", "seek", 90000)
+    assert remote.sent == []
+
+    bridge.now = dict(HDREZKA_NOW)
+    calls = len(bridge.calls)
+    await call(server, "tv_media", action="skip", ms=10000)
+    assert remote.keys() == ["MEDIA_FAST_FORWARD"] and len(bridge.calls) == calls
+
+    bridge.now = {"state": "idle"}
+    with pytest.raises(ToolError, match=NOTHING_PLAYING):
+        await server.call_tool("tv_media", {"action": "pause"})
+    bridge.now = None
+    with pytest.raises(ToolError, match=NOTHING_PLAYING):
+        await server.call_tool("tv_media", {"action": "toggle"})
+
+
+async def test_youtube_query_play(rig, tmp_path):
+    remote, _, server = rig
+    await call(server, "youtube", query="lofi girl", play=True)
+    assert remote.sent == [("link", "https://www.youtube.com/results?search_query=lofi+girl&method=play")]
+    remote.sent.clear()
+    await call(server, "youtube", url="https://youtu.be/dQw4w9WgXcQ")
+    assert remote.sent == [("link", "https://youtu.be/dQw4w9WgXcQ")]
+    for args in ({}, {"query": "a", "url": "https://youtu.be/x"}, {"query": "  "}):
+        with pytest.raises(ToolError, match=YOUTUBE_ONE_OF):
+            await server.call_tool("youtube", args)
+    with pytest.raises(ToolError, match="только ссылки YouTube"):
+        await server.call_tool("youtube", {"url": "https://evil.example/watch"})
+    remote.sent.clear()
+    scheme = build_server(Tv(make_cfg(tmp_path, youtube_link_style="scheme"), remote, FakeBridge()))
+    await call(scheme, "youtube", query="lofi", play=True)
+    assert remote.sent == [("link", "youtube://search?query=lofi")]
+
+
+async def test_lampa_search_opens_lampa_first(rig):
+    remote, bridge, server = rig
+
+    def on_link(link):
+        if link == f"tvbridge://open?app={LAMPA}":
+            loop = asyncio.get_running_loop()
+            loop.call_later(0.02, setattr, remote, "current_app", LAMPA)
+            loop.call_later(0.05, setattr, bridge, "lampa", LampaView(connected=True, settings=False))
+
+    remote.on_link = on_link
+    bridge.lampa_replies.append({"ok": True, "screen": {"activity": "search", "items": []}})
+    r = await call(server, "lampa_search", query="Интерстеллар")
+    assert remote.sent == [("link", f"tvbridge://open?app={LAMPA}")]
+    assert bridge.calls == [("lampa", "search", {"query": "Интерстеллар"})]
+    assert r["screen"]["activity"] == "search"
+
+    # Lampa already in front: nothing is opened.
+    await call(server, "lampa_nav", direction="down")
+    await call(server, "lampa_select", index=2)
+    await call(server, "lampa_select", text="Смотреть")
+    assert remote.sent == [("link", f"tvbridge://open?app={LAMPA}")]
+    assert bridge.calls[1:] == [
+        ("lampa", "nav", {"dir": "down"}), ("lampa", "select", {"index": 2}),
+        ("lampa", "select", {"text": "Смотреть"}),
+    ]
+    for args in ({}, {"text": "a", "index": 1}, {"text": "  "}):
+        with pytest.raises(ToolError, match=LAMPA_SELECT_ONE_OF):
+            await server.call_tool("lampa_select", args)
+
+
+async def test_lampa_plugin_offline(rig, monkeypatch):
+    monkeypatch.setattr(tv_mod, "LAMPA_START_S", 0.1)
+    remote, bridge, server = rig
+    remote.current_app = LAMPA
+    bridge.lampa = LampaView(connected=False, settings=False)
+    with pytest.raises(ToolError, match=LAMPA_PLUGIN_OFFLINE):
+        await server.call_tool("lampa_nav", {"direction": "up"})
+    assert bridge.calls == []
+    bridge.connected = False
+    with pytest.raises(ToolError, match=BRIDGE_OFFLINE):
+        await server.call_tool("lampa_search", {"query": "x"})
+
+
+async def test_lampa_screen_when_lampa_not_in_front(rig):
+    remote, bridge, server = rig
+    with pytest.raises(ToolError, match=LAMPA_NOT_IN_FRONT):
+        await server.call_tool("lampa_screen", {})
+    assert bridge.calls == [] and remote.sent == []
+    remote.current_app = LAMPA
+    bridge.lampa_replies.append({"ok": True, "screen": {"title": "Главная", "items": [{"i": 0, "text": "Фильмы"}]}})
+    r = await call(server, "lampa_screen")
+    assert r["screen"]["title"] == "Главная"
+    assert bridge.calls == [("lampa", "screen", {})]
+
+
+async def test_everything_offline_fails_fast(tmp_path, monkeypatch):
+    """The stick is off the network: the real links are down, and every tool answers at once."""
+
+    def factory(*a, **kw):
+        fake = FakeAndroidTVRemote(*a, **kw)
+        fake.connect_results.extend(CannotConnect() for _ in range(100))
+        return fake
+
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "bridge.json").write_text(json.dumps({"id": "c1", "token": "t", "fingerprint": "ab"}))
+    remote = RemoteLink("127.0.0.1", state, "tvmcp test", factory=factory)
+    bridge = BridgeClient("127.0.0.1", state, "tvmcp test", port=9, backoff=(0.05, 0.1))
+    await remote.start()
+    runner = asyncio.create_task(bridge.run())
+    server = build_server(Tv(make_cfg(state), remote, bridge))
+    try:
+        await asyncio.sleep(0.05)
+
+        async def timed(name, args):
+            start = time.monotonic()
+            try:
+                return await server.call_tool(name, args)
+            finally:
+                assert time.monotonic() - start < 2, name
+
+        st = (await timed("tv_status", {})).structured_content
+        assert st["links"] == {"remote": False, "bridge": False}
+        assert st["note"] == TV_ON_NOTE
+        expect = {
+            ("tv_power", '{"on": true}'): STICK_OFFLINE,
+            ("tv_apps", "{}"): BRIDGE_OFFLINE,
+            ("lampa_search", '{"query": "x"}'): STICK_OFFLINE,
+            ("tv_press", '{"steps": [{"key": "DPAD_UP"}]}'): STICK_OFFLINE,
+            ("tv_type", '{"text": "x"}'): STICK_OFFLINE,
+            ("tv_volume", '{"action": "up"}'): STICK_OFFLINE,
+            ("tv_open_app", '{"package": "com.example.app"}'): STICK_OFFLINE,
+            ("tv_media", '{"action": "pause"}'): BRIDGE_OFFLINE,
+            ("tv_continue_list", "{}"): BRIDGE_OFFLINE,
+            ("tv_continue", '{"key": "k1"}'): STICK_OFFLINE,
+            ("youtube", '{"query": "x"}'): STICK_OFFLINE,
+            ("lampa_screen", "{}"): BRIDGE_OFFLINE,
+            ("lampa_select", '{"index": 0}'): STICK_OFFLINE,
+            ("lampa_nav", '{"direction": "up"}'): STICK_OFFLINE,
+        }
+        assert {name for name, _ in expect} | {"tv_status"} == TOOL_NAMES
+        for (name, args), text in expect.items():
+            with pytest.raises(ToolError, match=text):
+                await timed(name, json.loads(args))
+    finally:
+        runner.cancel()
+        await asyncio.gather(runner, return_exceptions=True)
+        await remote.stop()
+
+
+async def test_press_sequences_do_not_interleave(rig):
+    remote, _, server = rig
+    remote.press_delay = 0.01
+    ups = server.call_tool("tv_press", {"steps": [{"key": "DPAD_UP", "times": 3}]})
+    downs = server.call_tool("tv_press", {"steps": [{"key": "DPAD_DOWN", "times": 3}]})
+    typing = server.call_tool("tv_type", {"text": "abc", "clear": 2})
+    await asyncio.gather(ups, downs, typing)
+    keys = [s[1] if s[0] == "key" else s[0] for s in remote.sent]
+    runs = []
+    for k in keys:
+        if not runs or runs[-1][0] != k:
+            runs.append([k, 0])
+        runs[-1][1] += 1
+    assert sorted(map(tuple, runs)) == [("DEL", 2), ("DPAD_DOWN", 3), ("DPAD_UP", 3), ("text", 1)]
+    # DEL, DEL, text must stay together too
+    i = keys.index("DEL")
+    assert keys[i : i + 3] == ["DEL", "DEL", "text"]

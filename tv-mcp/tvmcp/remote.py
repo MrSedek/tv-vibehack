@@ -42,6 +42,7 @@ class RemoteLink:
         self._remote = r = _build(self._factory, self._host, self._state_dir, self._name)
         if await r.async_generate_cert_if_missing():
             r.disconnect()
+            self._needs_pair = True
             raise TvError(NEED_PAIR_REMOTE)
         r.add_is_on_updated_callback(self._set_is_on)
         r.add_current_app_updated_callback(self._set_app)
@@ -51,6 +52,7 @@ class RemoteLink:
             await r.async_connect()
         except InvalidAuth:
             r.disconnect()
+            self._needs_pair = True
             raise TvError(NEED_PAIR_REMOTE) from None
         except (CannotConnect, ConnectionClosed):
             self._task = asyncio.create_task(self._retry())
@@ -59,6 +61,11 @@ class RemoteLink:
             r.disconnect()
             raise
         self._connected()
+
+    @property
+    def needs_pair(self) -> bool:
+        """The stick refused our certificate: `tvmcp pair-remote` is needed."""
+        return self._needs_pair
 
     async def stop(self) -> None:
         task, self._task = self._task, None

@@ -1,4 +1,5 @@
-"""A fake bridge: an asyncio TLS server with a self-signed certificate (127.0.0.1 only)."""
+"""Test doubles: a fake bridge TLS server (127.0.0.1 only), a fake androidtvremote2, and
+in-memory stand-ins for RemoteLink and BridgeClient."""
 
 from __future__ import annotations
 
@@ -14,6 +15,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+
+from tvmcp.errors import BRIDGE_OFFLINE, NEED_PAIR_REMOTE, NOTHING_PLAYING, STICK_OFFLINE, TvError
 
 
 def make_cert(directory: Path) -> tuple[Path, Path, str]:
@@ -245,3 +248,119 @@ class FakeAndroidTVRemote:
         self.pairing_code = code
         if self.finish_error:
             raise self.finish_error
+
+
+class FakeRemote:
+    """A stand-in for tvmcp.remote.RemoteLink: the same fields and methods, no network."""
+
+    def __init__(self, *, available=True, current_app="com.example.launcher", is_on=True, volume=None):
+        self.available = available
+        self.is_on = is_on
+        self.current_app = current_app
+        self.volume = volume
+        self.needs_pair = False
+        self.sent: list[tuple] = []  # ("key", key, long) / ("text", text) / ("link", link)
+        self.on_press = None  # callable(key) run after each press: lets a test change the screen
+        self.on_link = None  # callable(link) run after each opened link
+        self.press_delay = 0.0  # how long each press takes: lets concurrent calls interleave
+        self.started = 0
+        self.stopped = 0
+
+    async def start(self) -> None:
+        self.started += 1
+
+    async def stop(self) -> None:
+        self.stopped += 1
+        self.available = False
+
+    def _need_online(self) -> None:
+        if self.needs_pair:
+            raise TvError(NEED_PAIR_REMOTE)
+        if not self.available:
+            raise TvError(STICK_OFFLINE)
+
+    async def press(self, key: str, *, long: bool = False) -> None:
+        self._need_online()
+        self.sent.append(("key", key, long))
+        if self.press_delay:
+            await asyncio.sleep(self.press_delay)
+        if self.on_press:
+            self.on_press(key)
+
+    def type_text(self, text: str) -> None:
+        self._need_online()
+        self.sent.append(("text", text))
+
+    def open_link(self, link: str) -> None:
+        self._need_online()
+        self.sent.append(("link", link))
+        if self.on_link:
+            self.on_link(link)
+
+    async def wait_app_change(self, previous, timeout: float):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while self.current_app == previous:
+            if loop.time() >= deadline:
+                return None
+            await asyncio.sleep(0.005)
+        return self.current_app
+
+    def keys(self) -> list[str]:
+        return [s[1] for s in self.sent if s[0] == "key"]
+
+
+class FakeBridge:
+    """A stand-in for tvmcp.bridge.BridgeClient: the same fields and methods, no network."""
+
+    def __init__(self, *, connected=True):
+        self.connected = connected
+        self.now: dict | None = None
+        self.tv_on: bool | None = None
+        self.shelf: list[dict] = []
+        self.lampa = None  # LampaView | None
+        self.error: str | None = None
+        self.apps = [{"pkg": "com.example.app", "label": "Example"}]
+        self.calls: list[tuple] = []
+        self.lampa_replies: deque[dict] = deque()
+        self.runs = 0
+        self.cancelled = False
+
+    async def run(self) -> None:
+        self.runs += 1
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+
+    async def wait_connected(self, timeout: float) -> bool:
+        return self.connected
+
+    def _need(self) -> None:
+        if not self.connected:
+            raise TvError(BRIDGE_OFFLINE)
+
+    async def get_apps(self, timeout: float = 5.0) -> list[dict]:
+        self._need()
+        self.calls.append(("apps",))
+        return self.apps
+
+    async def ctl(self, action: str, ms: int | None = None, timeout: float = 3.0) -> dict:
+        self._need()
+        self.calls.append(("ctl", action, ms))
+        if not self.now or self.now.get("state") in (None, "idle"):
+            raise TvError(NOTHING_PLAYING)
+        return dict(self.now)
+
+    async def tell_tv_on(self) -> None:
+        self._need()
+        self.calls.append(("tv_on",))
+        self.tv_on = True
+
+    async def lampa_op(self, op: str, *, timeout: float = 7.0, **fields) -> dict:
+        self._need()
+        self.calls.append(("lampa", op, fields))
+        if self.lampa_replies:
+            return self.lampa_replies.popleft()
+        return {"ok": True, "screen": {"title": "Lampa"}}

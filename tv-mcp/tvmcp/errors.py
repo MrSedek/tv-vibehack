@@ -37,6 +37,22 @@ KEY_NOT_ALLOWED = "эту кнопку нажимать нельзя"
 SKIP_NEED_MS = "для перемотки нужно указать ms"
 KEYS_NO_SEEK = "этот плеер не сообщает позицию: точная перемотка недоступна"
 KEYS_NO_EPISODES = "этот плеер не умеет переключать серии"
+TV_ALREADY_ON = "ТВ уже включён"
+TV_ALREADY_OFF = "ТВ уже выключен"
+TV_TURNING_OFF = "ТВ выключается"
+BAD_PACKAGE = "нужно имя пакета приложения, например com.example.app"
+BAD_SHELF_KEY = "не указан элемент полки: возьми key из tv_continue_list"
+EMPTY_QUERY = "пустой поисковый запрос"
+YOUTUBE_ONE_OF = "нужно ровно одно: query или url"
+LAMPA_SELECT_ONE_OF = "нужно ровно одно: text или index"
+
+# Command line
+PAIR_CODE_PROMPT = "Код с экрана ТВ: "
+REMOTE_PAIRED = "Remote service сопряжён"
+BRIDGE_PAIRED = "мост сопряжён"
+PAIR_WRONG_CODE = "код не подошёл: запусти сопряжение ещё раз"
+PAIR_ABORTED = "сопряжение прервано"
+PAIR_FAILED = "сопряжение не удалось"
 
 
 def unknown_action(action: str) -> str:

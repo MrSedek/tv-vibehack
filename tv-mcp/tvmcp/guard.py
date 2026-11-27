@@ -1,0 +1,61 @@
+"""Safety gate: what may be pressed, typed or launched given the front app."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .config import Config
+from .errors import (
+    FORBIDDEN_APP,
+    FORBIDDEN_SCREEN,
+    LAMPA_OFFLINE_KEYS,
+    LAMPA_SETTINGS,
+    UNKNOWN_SCREEN,
+)
+from .keys import ALWAYS_ALLOWED, MEDIA_KEYS
+
+
+@dataclass(frozen=True)
+class LampaView:
+    connected: bool
+    settings: bool
+
+
+def _refusal(
+    allowed_forbidden: bool,
+    allowed_blind: bool,
+    allowed_settings: bool,
+    front_app: str | None,
+    lampa: LampaView | None,
+    cfg: Config,
+) -> str | None:
+    """Apply the rule table; each flag says whether the request fits that row."""
+    if front_app is not None and front_app in cfg.forbidden_packages:
+        return None if allowed_forbidden else FORBIDDEN_SCREEN
+    if front_app is None:
+        return None if allowed_blind else UNKNOWN_SCREEN
+    if front_app == cfg.lampa_package:
+        if lampa is None or not lampa.connected:
+            return None if allowed_blind else LAMPA_OFFLINE_KEYS
+        if lampa.settings:
+            return None if allowed_settings else LAMPA_SETTINGS
+    return None
+
+
+def refusal_for_key(
+    key: str, front_app: str | None, lampa: LampaView | None, cfg: Config
+) -> str | None:
+    always = key in ALWAYS_ALLOWED
+    blind = always or key in MEDIA_KEYS
+    return _refusal(always, blind, always, front_app, lampa, cfg)
+
+
+def refusal_for_text(
+    front_app: str | None, lampa: LampaView | None, cfg: Config
+) -> str | None:
+    # Typed text is neither an always-allowed key nor a media key.
+    return _refusal(False, False, False, front_app, lampa, cfg)
+
+
+def refusal_for_app(package: str, cfg: Config) -> str | None:
+    return FORBIDDEN_APP if package in cfg.forbidden_packages else None

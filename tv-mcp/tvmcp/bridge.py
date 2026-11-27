@@ -8,8 +8,8 @@ import hashlib
 import json
 import os
 import ssl
+import time
 import uuid
-from collections import deque
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -22,11 +22,13 @@ from .errors import (
     LAMPA_SETTINGS,
     NEED_PAIR_BRIDGE,
     NOTHING_PLAYING,
+    PAIR_TIMEOUT,
     TvError,
 )
 from .guard import LampaView
 
 PORT = 47321
+_LATE_GRACE = 10.0  # how long a late reply to a timed-out request is still dropped
 _LINE_LIMIT = 1 << 22  # the shelf and app lists can be large
 
 
@@ -92,7 +94,12 @@ class BridgeClient:
         self.lampa: LampaView | None = None
         self.error: str | None = None
         self._writer: asyncio.StreamWriter | None = None
-        self._pending: deque[tuple[str, asyncio.Future]] = deque()
+        # One request in flight per connection: replies carry no id, so any apps/lampa/err reply
+        # belongs to the one request in flight (the bridge answers requests in order).
+        self._lock = asyncio.Lock()
+        self._inflight: tuple[str, asyncio.Future] | None = None
+        # After a client-side timeout: (kind, deadline); drop the late reply of that kind (or an err).
+        self._discard: tuple[str, float] | None = None
         self._connected_ev = asyncio.Event()
         self._stopped_ev = asyncio.Event()
 
@@ -108,7 +115,8 @@ class BridgeClient:
                     self.error = str(e)
                     return
                 except (OSError, ssl.SSLError, asyncio.TimeoutError, asyncio.IncompleteReadError,
-                        ValueError):
+                        ValueError, KeyError, TypeError, AttributeError):
+                    # includes well-formed but unexpected lines: treat as a protocol error
                     welcomed = False
                 finally:
                     self._on_disconnect()
@@ -143,6 +151,8 @@ class BridgeClient:
                 if not line:
                     return welcomed
                 msg = json.loads(line)
+                if not isinstance(msg, dict):
+                    raise ValueError("not an object")
                 t = msg.get("t")
                 if not welcomed:
                     if t == "err" and msg.get("code") == "unauthorized":
@@ -160,8 +170,7 @@ class BridgeClient:
         finally:
             if pinger:
                 pinger.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await pinger
+                await asyncio.wait([pinger])  # an outer cancellation still propagates
             writer.close()
             with contextlib.suppress(Exception):
                 await writer.wait_closed()
@@ -177,38 +186,42 @@ class BridgeClient:
         self._connected_ev.clear()
         self._writer = None
         self.now, self.tv_on, self.shelf, self.lampa = None, None, [], None
-        while self._pending:
-            _, fut = self._pending.popleft()
+        self._discard = None
+        if self._inflight:
+            _, fut = self._inflight
+            self._inflight = None
             if not fut.done():
                 fut.set_exception(TvError(BRIDGE_OFFLINE))
 
     def _dispatch(self, t: str | None, msg: dict) -> None:
         if t == "now":
             self.now = {k: v for k, v in msg.items() if k != "t"}
-            self._resolve("ctl", msg)
+            # A pushed now racing a ctl reply may answer ctl with the older state; acceptable,
+            # the tool layer re-reads `now` afterwards.
+            self._deliver("ctl", msg)
         elif t == "shelf":
             self.shelf = msg.get("items", [])
         elif t == "tv":
             self.tv_on = bool(msg.get("on"))
         elif t == "lampa_state":
             self.lampa = LampaView(bool(msg.get("connected")), bool(msg.get("settings")))
-        elif t == "apps":
-            self._resolve("apps", msg)
-        elif t == "lampa":
-            self._resolve("lampa", msg)
-        elif t == "err":
-            code = msg.get("code")
-            kind = {"no_session": "ctl", "lampa_offline": "lampa", "lampa_timeout": "lampa"}.get(code)
-            self._resolve(kind, msg)
+        elif t in ("apps", "lampa", "err"):
+            self._deliver(t, msg)
 
-    def _resolve(self, kind: str | None, msg: dict) -> None:
-        """Hand a reply to the oldest waiter of that kind (any kind when None)."""
-        for i, (k, fut) in enumerate(self._pending):
-            if kind is None or k == kind:
-                del self._pending[i]
-                if not fut.done():
-                    fut.set_result(msg)
+    def _deliver(self, kind: str, msg: dict) -> None:
+        """Give a reply to the request in flight, or drop it if it is the late answer to a timed-out one."""
+        if self._discard:
+            dkind, deadline = self._discard
+            if time.monotonic() > deadline:
+                self._discard = None
+            elif kind == "err" or kind == dkind:
+                self._discard = None
                 return
+        if self._inflight:
+            ikind, fut = self._inflight
+            if (kind == "err" or kind == ikind) and not fut.done():
+                self._inflight = None
+                fut.set_result(msg)
 
     # ---- requests ------------------------------------------------------------------------------
 
@@ -236,17 +249,21 @@ class BridgeClient:
     async def _request(self, kind: str, msg: dict, timeout: float, on_timeout: str = BRIDGE_OFFLINE) -> dict:
         if not self.connected:
             raise TvError(BRIDGE_OFFLINE)
-        fut: asyncio.Future = asyncio.get_running_loop().create_future()
-        entry = (kind, fut)
-        self._pending.append(entry)
-        try:
-            await self._send(msg)
-            return await asyncio.wait_for(fut, timeout)
-        except asyncio.TimeoutError:
-            raise TvError(on_timeout) from None
-        finally:
-            with contextlib.suppress(ValueError):
-                self._pending.remove(entry)
+        async with self._lock:
+            if not self.connected:
+                raise TvError(BRIDGE_OFFLINE)
+            fut: asyncio.Future = asyncio.get_running_loop().create_future()
+            entry = (kind, fut)
+            self._inflight = entry
+            try:
+                await self._send(msg)
+                return await asyncio.wait_for(fut, timeout)
+            except asyncio.TimeoutError:
+                self._discard = (kind, time.monotonic() + _LATE_GRACE)
+                raise TvError(on_timeout) from None
+            finally:
+                if self._inflight is entry:
+                    self._inflight = None
 
     @staticmethod
     def _refused(reply: dict) -> TvError:
@@ -317,22 +334,27 @@ async def pair_bridge(
             line = await reader.readline()
             if not line:
                 raise TvError(BRIDGE_OFFLINE)
-            return json.loads(line)
+            msg = json.loads(line)
+            if not isinstance(msg, dict):
+                raise ValueError("not an object")
+            return msg
 
         async def exchange() -> str:
             msg = await read()
-            if msg.get("t") != "pair":
+            if msg.get("t") != "pair" or not isinstance(msg.get("nonce"), str):
                 raise TvError(f"{BRIDGE_REFUSED}: {msg.get('code', msg.get('t'))}")
             await open_link(f"tvbridge://pair?n={msg['nonce']}")
             while True:
                 msg = await read()
-                if msg.get("t") == "paired":
+                if msg.get("t") == "paired" and isinstance(msg.get("token"), str):
                     return msg["token"]
+                if msg.get("t") in ("paired", "err"):
+                    raise TvError(f"{BRIDGE_REFUSED}: {msg.get('code', msg.get('t'))}")
 
         try:
             token = await asyncio.wait_for(exchange(), timeout)
         except asyncio.TimeoutError:
-            raise TvError(BRIDGE_OFFLINE) from None
+            raise TvError(PAIR_TIMEOUT) from None
         except (OSError, ssl.SSLError, ValueError) as e:
             raise TvError(BRIDGE_OFFLINE) from e
         st["token"], st["fingerprint"] = token, fp

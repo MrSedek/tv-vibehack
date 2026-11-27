@@ -62,7 +62,9 @@ class FakeBridgeServer:
         self.tv = {"t": "tv", "on": True}
         self.apps = {"t": "apps", "items": [{"pkg": "a.b", "label": "AB"}]}
         self.refuse_token = False
+        self.apps_error = False
         self.lampa_mute = False
+        self.lampa_delay = 0.0
         self.silent = False   # do not answer ping
         self._writers: list[asyncio.StreamWriter] = []
         self._pairing: asyncio.StreamWriter | None = None
@@ -138,9 +140,16 @@ class FakeBridgeServer:
             if not self.silent:
                 await self._send(w, {"t": "pong"})
         elif t == "get" and msg.get("what") == "apps":
-            await self._send(w, self.apps)
+            if self.apps_error:
+                await self._send(w, {"t": "err", "code": "bad_request"})
+            else:
+                await self._send(w, self.apps)
         elif t == "ctl":
             await self._send(w, self.ctl_reply or {"t": "err", "code": "no_session"})
         elif t == "lampa" and not self.lampa_mute:
             reply = self.lampa_replies.popleft() if self.lampa_replies else {"t": "lampa", "ok": True}
+            if self.lampa_delay:
+                await asyncio.sleep(self.lampa_delay)
             await self._send(w, reply)
+        elif t == "get" and msg.get("what") == "bad":
+            await self._send(w, {"t": "err", "code": "bad_request"})

@@ -20,6 +20,7 @@ STICK_OFFLINE = (
 )
 BRIDGE_OFFLINE = "бридж не отвечает"
 BRIDGE_REFUSED = "бридж отклонил запрос"
+PAIR_TIMEOUT = "мост не подтвердил сопряжение: проверь, открылась ли ссылка на ТВ"
 BRIDGE_CERT_CHANGED = "сертификат бриджа изменился: нужно заново tvmcp pair-bridge"
 NEED_PAIR_BRIDGE = "нужно сопряжение: tvmcp pair-bridge"
 NEED_PAIR_REMOTE = "нужно сопряжение: tvmcp pair-remote"

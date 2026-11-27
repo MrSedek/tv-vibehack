@@ -152,8 +152,50 @@ async def test_lampa_op_client_timeout(server, make_client):
     server.lampa_mute = True
     with pytest.raises(TvError, match=LAMPA_NO_ANSWER):
         await c.lampa_op("screen", timeout=0.1)
-    server.lampa_mute = False
-    assert await c.lampa_op("screen") == {"ok": True}   # a stale slot must not eat the next reply
+
+
+async def test_late_lampa_reply_is_discarded(server, make_client):
+    c = await make_client()
+    assert await c.wait_connected(3)
+    server.lampa_delay = 0.3
+    server.lampa_replies.append({"t": "lampa", "ok": True, "screen": {"title": "STALE"}})
+    with pytest.raises(TvError, match=LAMPA_NO_ANSWER):
+        await c.lampa_op("nav", dir="down", timeout=0.1)
+    server.lampa_delay = 0.0
+    server.lampa_replies.append({"t": "lampa", "ok": True, "screen": {"title": "FRESH"}})
+    r = await c.lampa_op("screen")
+    assert r["screen"]["title"] == "FRESH"
+
+
+async def test_concurrent_lampa_ops_get_own_replies(server, make_client):
+    c = await make_client()
+    assert await c.wait_connected(3)
+    server.lampa_delay = 0.05
+    server.lampa_replies.extend(
+        [{"t": "lampa", "ok": True, "screen": {"n": 1}}, {"t": "lampa", "ok": True, "screen": {"n": 2}}]
+    )
+    r1, r2 = await asyncio.gather(c.lampa_op("screen"), c.lampa_op("screen"))
+    assert r1["screen"]["n"] == 1 and r2["screen"]["n"] == 2
+
+
+async def test_err_fails_only_the_request_in_flight(server, make_client):
+    server.apps_error = True
+    c = await make_client()
+    assert await c.wait_connected(3)
+    with pytest.raises(TvError):
+        await c.get_apps()
+    server.apps_error = False
+    assert await c.get_apps() == [{"pkg": "a.b", "label": "AB"}]
+    assert await c.lampa_op("screen") == {"ok": True}
+
+
+async def test_unexpected_line_reconnects(server, make_client):
+    c = await make_client()
+    assert await c.wait_connected(3)
+    await server.push([1, 2, 3])
+    assert await eventually(lambda: len(server.hellos) >= 2)
+    assert await eventually(lambda: c.connected)
+    assert not make_client.tasks[0].done()
 
 
 async def test_lampa_state_updates(server, make_client):

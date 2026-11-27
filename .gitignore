@@ -1,11 +1,21 @@
 tools/venv/
 tools/adbkey/
 tools/__pycache__/
+tools/companion-state/
 launcher/.gradle/
 launcher/build/
 launcher/app/build/
+launcher/bridge/build/
 launcher/local.properties
+companion/.gradle/
+companion/build/
+companion/app/build/
+companion/local.properties
+companion/.kotlin/
 # your own TV's dumps (serial, android_id, device names) stay local
 backup/
 .DS_Store
 __pycache__/
+# signing keys live outside the repo
+*.jks
+*.keystore

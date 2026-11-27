@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ТВ-пульт</string>
+
+    <string name="setup_find_title">Выберите ТВ</string>
+    <string name="setup_find_empty">В этой сети ТВ не найден</string>
+    <string name="setup_find_again">Искать снова</string>
+    <string name="setup_code_title">Код с экрана ТВ</string>
+    <string name="setup_code_pair">Сопрячь</string>
+    <string name="setup_code_wrong">Код не подошёл</string>
+    <string name="setup_code_failed">ТВ отменил сопряжение</string>
+    <string name="setup_bridge_title">Подтверждение на ТВ</string>
+    <string name="setup_bridge_wait">Жду ответа ТВ…</string>
+    <string name="setup_cert_changed">Сертификат ТВ изменился</string>
+    <string name="setup_repair">Сопрячь заново</string>
+    <string name="setup_background_title">Работа в фоне</string>
+    <string name="setup_background_text">Чтобы карточка появлялась сама, ТВ-пульту нужно работать без оптимизации батареи. На Samsung добавьте его ещё в список «Не уходят в сон автоматически» (Настройки → Батарея → Ограничения в фоновом режиме).</string>
+    <string name="setup_background_allow">Разрешить</string>
+    <string name="setup_done">Готово</string>
+
+    <string name="channel_link">Связь с ТВ</string>
+    <string name="channel_playing">Что играет на ТВ</string>
+    <string name="notif_link">ТВ на связи</string>
+    <string name="notif_searching">Ищу ТВ…</string>
+    <string name="notif_asleep">ТВ спит</string>
+    <string name="notif_tv_off">ТВ выключен</string>
+    <string name="notif_turn_on">Включить</string>
+    <string name="tile_label">ТВ</string>
+    <string name="tile_on">Включён</string>
+    <string name="tile_off">Выключен</string>
+    <string name="tile_unavailable">Нет связи</string>
+    <string name="remote_add_tile">Добавить плитку «ТВ» в шторку</string>
+
+    <string name="tab_remote">Пульт</string>
+    <string name="tab_apps">Приложения</string>
+    <string name="tab_continue">Продолжить</string>
+    <string name="remote_power_on">Включить ТВ</string>
+    <string name="remote_unpaired">Телефон больше не сопряжён с ТВ</string>
+    <string name="remote_offline">Пульт не подключён</string>
+    <string name="remote_keyboard">Клавиатура</string>
+
+    <string name="cd_back">Назад</string>
+    <string name="cd_home">Домой</string>
+    <string name="cd_volume_down">Тише</string>
+    <string name="cd_volume_up">Громче</string>
+    <string name="cd_mute">Без звука</string>
+    <string name="cd_power">Питание</string>
+    <string name="cd_play">Играть</string>
+    <string name="cd_pause">Пауза</string>
+    <string name="cd_back10">Назад на 10 с</string>
+    <string name="cd_forward10">Вперёд на 10 с</string>
+    <string name="cd_prev">Предыдущее</string>
+    <string name="cd_next">Следующее</string>
+</resources>

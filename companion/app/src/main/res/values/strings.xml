@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TV Remote</string>
+
+    <string name="setup_find_title">Choose your TV</string>
+    <string name="setup_find_empty">No TV found on this network</string>
+    <string name="setup_find_again">Search again</string>
+    <string name="setup_code_title">Code from the TV screen</string>
+    <string name="setup_code_pair">Pair</string>
+    <string name="setup_code_wrong">Wrong code</string>
+    <string name="setup_code_failed">The TV cancelled pairing</string>
+    <string name="setup_bridge_title">Confirming on the TV</string>
+    <string name="setup_bridge_wait">Waiting for the TV…</string>
+    <string name="setup_cert_changed">The TV\'s certificate changed</string>
+    <string name="setup_repair">Pair again</string>
+    <string name="setup_background_title">Background</string>
+    <string name="setup_background_text">So the card shows up on its own, TV Remote has to run without battery optimisation. On Samsung, also add it to \"Never auto sleeping apps\" (Settings → Battery → Background usage limits).</string>
+    <string name="setup_background_allow">Allow</string>
+    <string name="setup_done">Done</string>
+
+    <string name="channel_link">TV connection</string>
+    <string name="channel_playing">Playing on the TV</string>
+    <string name="notif_link">TV connected</string>
+    <string name="notif_searching">Looking for the TV…</string>
+    <string name="notif_asleep">TV is asleep</string>
+    <string name="notif_tv_off">TV is off</string>
+    <string name="notif_turn_on">Turn on</string>
+    <string name="tile_label">TV</string>
+    <string name="tile_on">On</string>
+    <string name="tile_off">Off</string>
+    <string name="tile_unavailable">Not connected</string>
+    <string name="remote_add_tile">Add the TV tile to quick settings</string>
+
+    <string name="tab_remote">Remote</string>
+    <string name="tab_apps">Apps</string>
+    <string name="tab_continue">Continue</string>
+    <string name="remote_power_on">Turn the TV on</string>
+    <string name="remote_unpaired">This phone is no longer paired with the TV</string>
+    <string name="remote_offline">Remote not connected</string>
+    <string name="remote_keyboard">Keyboard</string>
+
+    <string name="cd_back">Back</string>
+    <string name="cd_home">Home</string>
+    <string name="cd_volume_down">Volume down</string>
+    <string name="cd_volume_up">Volume up</string>
+    <string name="cd_mute">Mute</string>
+    <string name="cd_power">Power</string>
+    <string name="cd_play">Play</string>
+    <string name="cd_pause">Pause</string>
+    <string name="cd_back10">Back 10 s</string>
+    <string name="cd_forward10">Forward 10 s</string>
+    <string name="cd_prev">Previous</string>
+    <string name="cd_next">Next</string>
+</resources>

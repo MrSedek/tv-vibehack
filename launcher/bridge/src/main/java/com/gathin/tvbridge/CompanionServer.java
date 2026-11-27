@@ -93,6 +93,8 @@ final class CompanionServer {
     private NowState lastSent;
     private long lastSentAt;
     private boolean nowPending;
+    /** The last Lampa state pushed (bit 0 connected, bit 1 settings); -1 before the first; guarded by this. */
+    private int lampaSent = -1;
 
     static synchronized void start(Context ctx, NowSource now) {
         if (instance != null) return;
@@ -208,6 +210,21 @@ final class CompanionServer {
     private void wokeUp() {
         wokeAt = SystemClock.elapsedRealtime();
         host.tvOn(false);
+    }
+
+    /**
+     * The Lampa plugin's state may have changed (any thread): tells the phones when the pair of
+     * values differs from the last one sent.
+     */
+    void lampaChanged() {
+        boolean connected = host.lampaConnected();
+        boolean settings = host.lampaSettings();
+        synchronized (this) {
+            int state = (connected ? 1 : 0) | (settings ? 2 : 0);
+            if (state == lampaSent) return;
+            lampaSent = state;
+        }
+        for (Client c : clients()) c.session.pushLampaState(connected, settings);
     }
 
     private void pushTv(boolean on) {

@@ -28,6 +28,15 @@ final class PhoneSession {
         /** Whether the TV is on, as far as the bridge knows. */
         boolean tvOn();
 
+        /** Asks the Lampa plugin and waits for its answer (up to a few seconds). */
+        LampaHub.Answer lampa(org.json.JSONObject command);
+
+        /** Whether the Lampa plugin is polling. */
+        boolean lampaConnected();
+
+        /** Whether the Lampa plugin has its settings screen open. */
+        boolean lampaSettings();
+
         /** A phone turned the TV on (or says it is off). */
         void tvOn(boolean on);
     }
@@ -72,6 +81,8 @@ final class PhoneSession {
                     out.accept(host.control(m.action, m.ms) ? now(host.now()) : Wire.err("no_session"));
                 } else if ("tv".equals(m.type)) {
                     host.tvOn(m.on);
+                } else if ("lampa".equals(m.type)) {
+                    lampa(m);
                 } else {
                     get(m);
                 }
@@ -111,6 +122,24 @@ final class PhoneSession {
         if (authed && !closed) out.accept(Wire.tv(on));
     }
 
+    void pushLampaState(boolean connected, boolean settings) {
+        if (authed && !closed) out.accept(Wire.lampaState(connected, settings));
+    }
+
+    private void lampa(Wire.Incoming m) {
+        LampaHub.Answer a = host.lampa(Wire.lampaCommand(m));
+        switch (a.outcome) {
+            case OK:
+                out.accept(Wire.lampa(a.result));
+                break;
+            case OFFLINE:
+                out.accept(Wire.err("lampa_offline"));
+                break;
+            default:
+                out.accept(Wire.err("lampa_timeout"));
+        }
+    }
+
     private void hello(Wire.Incoming m) {
         // One hello per connection: a second one would mint another nonce.
         if (authed || id != null) {
@@ -148,6 +177,7 @@ final class PhoneSession {
         out.accept(now(host.now()));
         out.accept(Wire.shelf(host.shelf()));
         out.accept(Wire.tv(host.tvOn()));
+        out.accept(Wire.lampaState(host.lampaConnected(), host.lampaSettings()));
     }
 
     private void refuse() {

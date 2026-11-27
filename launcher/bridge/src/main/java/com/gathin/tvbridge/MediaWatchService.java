@@ -91,9 +91,14 @@ public class MediaWatchService extends NotificationListenerService {
         startLampa();
     }
 
+    /** The hub's change callback; runs on any thread. */
+    private static void lampaChanged() {
+        CompanionServer server = CompanionServer.running();
+        if (server != null) server.lampaChanged();
+    }
+
     private void startLampa() {
-        // Task 7 wires the changed callback; it may run on several threads.
-        LampaHub hub = new LampaHub(SystemClock::elapsedRealtime, () -> { });
+        LampaHub hub = new LampaHub(SystemClock::elapsedRealtime, MediaWatchService::lampaChanged);
         try (InputStream in = getAssets().open("plugin.js")) {
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             byte[] chunk = new byte[8192];

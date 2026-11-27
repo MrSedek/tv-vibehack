@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import org.json.JSONObject;
 import org.junit.Test;
@@ -149,5 +150,115 @@ public class WireTest {
     @Test
     public void nullTokenMeansNoToken() throws Exception {
         assertNull(Wire.parse("{\"t\":\"hello\",\"v\":1,\"id\":\"p1\",\"name\":\"G\",\"token\":null}").token);
+    }
+
+    // ---- lampa ----------------------------------------------------------------------------------
+
+    @Test
+    public void parsesLampaOps() throws Exception {
+        Wire.Incoming m = Wire.parse("{\"t\":\"lampa\",\"op\":\"search\",\"query\":\" Dune \"}");
+        assertEquals("lampa", m.type);
+        assertEquals("search", m.op);
+        assertEquals("Dune", m.query);
+        assertEquals("Dune", Wire.lampaCommand(m).getString("query"));
+        assertEquals("search", Wire.lampaCommand(m).getString("cmd"));
+
+        m = Wire.parse("{\"t\":\"lampa\",\"op\":\"open_card\",\"id\":603,\"type\":\"movie\"}");
+        assertEquals(603L, m.cardId);
+        assertEquals("movie", m.cardType);
+        JSONObject c = Wire.lampaCommand(m);
+        assertEquals("open_card", c.getString("cmd"));
+        assertEquals(603, c.getLong("card"));
+        assertEquals("movie", c.getString("type"));
+        assertFalse(c.has("id"));
+
+        m = Wire.parse("{\"t\":\"lampa\",\"op\":\"nav\",\"dir\":\"enter\"}");
+        assertEquals("enter", m.dir);
+        assertEquals("enter", Wire.lampaCommand(m).getString("dir"));
+
+        m = Wire.parse("{\"t\":\"lampa\",\"op\":\"select\",\"text\":\" Season 2\"}");
+        assertEquals("Season 2", Wire.lampaCommand(m).getString("text"));
+        assertFalse(Wire.lampaCommand(m).has("index"));
+        m = Wire.parse("{\"t\":\"lampa\",\"op\":\"select\",\"index\":0}");
+        assertEquals(0, Wire.lampaCommand(m).getInt("index"));
+        assertFalse(Wire.lampaCommand(m).has("text"));
+        assertEquals(0, m.index);
+
+        m = Wire.parse("{\"t\":\"lampa\",\"op\":\"screen\"}");
+        assertEquals(-1, m.index);
+        assertEquals("screen", Wire.lampaCommand(m).getString("cmd"));
+        assertEquals(1, Wire.lampaCommand(m).length());
+    }
+
+    @Test
+    public void rejectsBadLampa() {
+        String[] bad = {
+                "{\"t\":\"lampa\"}",
+                "{\"t\":\"lampa\",\"op\":\"dance\"}",
+                "{\"t\":\"lampa\",\"op\":\"search\"}",
+                "{\"t\":\"lampa\",\"op\":\"search\",\"query\":\"   \"}",
+                "{\"t\":\"lampa\",\"op\":\"search\",\"query\":5}",
+                "{\"t\":\"lampa\",\"op\":\"search\",\"query\":\"" + "x".repeat(201) + "\"}",
+                "{\"t\":\"lampa\",\"op\":\"open_card\",\"id\":0,\"type\":\"movie\"}",
+                "{\"t\":\"lampa\",\"op\":\"open_card\",\"id\":1000000001,\"type\":\"movie\"}",
+                "{\"t\":\"lampa\",\"op\":\"open_card\",\"id\":1.5,\"type\":\"movie\"}",
+                "{\"t\":\"lampa\",\"op\":\"open_card\",\"id\":\"5\",\"type\":\"movie\"}",
+                "{\"t\":\"lampa\",\"op\":\"open_card\",\"id\":true,\"type\":\"movie\"}",
+                "{\"t\":\"lampa\",\"op\":\"open_card\",\"id\":5,\"type\":\"person\"}",
+                "{\"t\":\"lampa\",\"op\":\"open_card\",\"id\":5}",
+                "{\"t\":\"lampa\",\"op\":\"nav\",\"dir\":\"home\"}",
+                "{\"t\":\"lampa\",\"op\":\"nav\"}",
+                "{\"t\":\"lampa\",\"op\":\"select\"}",
+                "{\"t\":\"lampa\",\"op\":\"select\",\"text\":\"a\",\"index\":1}",
+                "{\"t\":\"lampa\",\"op\":\"select\",\"index\":-1}",
+                "{\"t\":\"lampa\",\"op\":\"select\",\"index\":500}",
+                "{\"t\":\"lampa\",\"op\":\"select\",\"index\":2.5}",
+                "{\"t\":\"lampa\",\"op\":\"select\",\"text\":\"\"}",
+        };
+        for (String line : bad) {
+            try {
+                Wire.parse(line);
+                fail("accepted " + line);
+            } catch (Wire.BadRequest expected) {
+                // fine
+            }
+        }
+    }
+
+    @Test
+    public void lampaBoundariesAreAccepted() throws Exception {
+        Wire.parse("{\"t\":\"lampa\",\"op\":\"search\",\"query\":\"" + "x".repeat(200) + "\"}");
+        Wire.parse("{\"t\":\"lampa\",\"op\":\"open_card\",\"id\":1000000000,\"type\":\"tv\"}");
+        Wire.parse("{\"t\":\"lampa\",\"op\":\"select\",\"index\":499}");
+    }
+
+    @Test
+    public void lampaSearchKeepsText() throws Exception {
+        String raw = "  Ганнибал «S1» & #2 + \uD83D\uDE00\nконец  ";
+        String want = "Ганнибал «S1» & #2 + \uD83D\uDE00\nконец";
+        String line = new JSONObject().put("t", "lampa").put("op", "search").put("query", raw).toString();
+        Wire.Incoming m = Wire.parse(line);
+        assertEquals(want, Wire.lampaCommand(m).getString("query"));
+        String out = Wire.lampa(new JSONObject().put("ok", true).put("screen", new JSONObject().put("title", want)));
+        assertFalse(out.contains("\n"));
+        assertEquals(want, new JSONObject(out).getJSONObject("screen").getString("title"));
+    }
+
+    @Test
+    public void buildsLampaMessages() throws Exception {
+        JSONObject o = new JSONObject(Wire.lampa(new JSONObject().put("ok", false).put("error", "no card")));
+        assertEquals("lampa", o.getString("t"));
+        assertFalse(o.getBoolean("ok"));
+        assertEquals("no card", o.getString("error"));
+        assertFalse(o.has("screen"));
+        JSONObject s = new JSONObject(Wire.lampaState(true, false));
+        assertEquals("lampa_state", s.getString("t"));
+        assertTrue(s.getBoolean("connected"));
+        assertFalse(s.getBoolean("settings"));
+    }
+
+    @Test
+    public void closeIsAnAction() throws Exception {
+        assertEquals("close", Wire.parse("{\"t\":\"ctl\",\"a\":\"close\"}").action);
     }
 }

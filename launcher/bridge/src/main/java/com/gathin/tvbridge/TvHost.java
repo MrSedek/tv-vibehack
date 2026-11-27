@@ -9,6 +9,8 @@ import android.graphics.BitmapFactory;
 import android.media.session.MediaController;
 import android.os.SystemClock;
 
+import org.json.JSONObject;
+
 import java.io.File;
 import java.text.Collator;
 import java.util.ArrayList;
@@ -155,6 +157,30 @@ final class TvHost implements PhoneSession.Host {
     @Override
     public void tvOn(boolean on) {
         if (tvOn.getAndSet(on) != on) tvChanged.accept(on);
+    }
+
+    @Override
+    public LampaHub.Answer lampa(JSONObject command) {
+        LampaHub hub = MediaWatchService.lampaHub();
+        if (hub == null) return new LampaHub.Answer(LampaHub.Outcome.OFFLINE, null);
+        try {
+            return hub.ask(command);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new LampaHub.Answer(LampaHub.Outcome.TIMEOUT, null);
+        }
+    }
+
+    @Override
+    public boolean lampaConnected() {
+        LampaHub hub = MediaWatchService.lampaHub();
+        return hub != null && hub.connected();
+    }
+
+    @Override
+    public boolean lampaSettings() {
+        LampaHub hub = MediaWatchService.lampaHub();
+        return hub != null && hub.settings();
     }
 
     private interface Jpeg {

@@ -24,6 +24,23 @@ public class PhoneSessionTest {
         String lastAction;
         long lastMs;
         boolean tvOn = true;
+        LampaHub.Answer lampaAnswer = new LampaHub.Answer(LampaHub.Outcome.OK, new JSONObject());
+        JSONObject lastLampa;
+        boolean lampaConnected = true;
+        boolean lampaSettings = true;
+
+        public LampaHub.Answer lampa(JSONObject command) {
+            lastLampa = command;
+            return lampaAnswer;
+        }
+
+        public boolean lampaConnected() {
+            return lampaConnected;
+        }
+
+        public boolean lampaSettings() {
+            return lampaSettings;
+        }
 
         public NowState now() {
             return now;
@@ -102,7 +119,7 @@ public class PhoneSessionTest {
     public void completingPairingSendsTokenThenWelcomeNowShelf() throws Exception {
         session.onLine(HELLO + "}");
         session.completePairing();
-        assertEquals(Arrays.asList("pair", "paired", "welcome", "now", "shelf", "tv"), types());
+        assertEquals(Arrays.asList("pair", "paired", "welcome", "now", "shelf", "tv", "lampa_state"), types());
         assertTrue(registry.check("p1", new JSONObject(out.get(1)).getString("token")));
         assertTrue(session.isAuthed());
     }
@@ -120,7 +137,7 @@ public class PhoneSessionTest {
     public void helloWithValidTokenIsWelcomed() throws Exception {
         String token = registry.issueToken("p1", "Galaxy");
         session.onLine(HELLO + ",\"token\":\"" + token + "\"}");
-        assertEquals(Arrays.asList("welcome", "now", "shelf", "tv"), types());
+        assertEquals(Arrays.asList("welcome", "now", "shelf", "tv", "lampa_state"), types());
         assertEquals("p1", session.phoneId());
     }
 
@@ -183,8 +200,9 @@ public class PhoneSessionTest {
         host.tvOn = false;
         String token = registry.issueToken("p1", "Galaxy");
         session.onLine(HELLO + ",\"token\":\"" + token + "\"}");
-        assertEquals("tv", last().getString("t"));
-        assertFalse(last().getBoolean("on"));
+        JSONObject tv = new JSONObject(out.get(out.size() - 2));
+        assertEquals("tv", tv.getString("t"));
+        assertFalse(tv.getBoolean("on"));
     }
 
     @Test
@@ -262,5 +280,78 @@ public class PhoneSessionTest {
         reader.join(1_000);
         pusher.join(1_000);
         assertTrue("pushNow waited for a request that was still running", pushed);
+    }
+
+    @Test
+    public void welcomeEndsWithLampaState() throws Exception {
+        host.lampaConnected = true;
+        host.lampaSettings = false;
+        String token = registry.issueToken("p1", "Galaxy");
+        session.onLine(HELLO + ",\"token\":\"" + token + "\"}");
+        JSONObject l = last();
+        assertEquals("lampa_state", l.getString("t"));
+        assertTrue(l.getBoolean("connected"));
+        assertFalse(l.getBoolean("settings"));
+        assertEquals("tv", new JSONObject(out.get(out.size() - 2)).getString("t"));
+    }
+
+    @Test
+    public void lampaAnswerOk() throws Exception {
+        authed();
+        host.lampaAnswer = new LampaHub.Answer(LampaHub.Outcome.OK,
+                new JSONObject().put("ok", true).put("screen", new JSONObject().put("title", "Dune")));
+        session.onLine("{\"t\":\"lampa\",\"op\":\"open_card\",\"id\":7,\"type\":\"tv\"}");
+        JSONObject r = last();
+        assertEquals("lampa", r.getString("t"));
+        assertTrue(r.getBoolean("ok"));
+        assertEquals("Dune", r.getJSONObject("screen").getString("title"));
+        assertEquals("open_card", host.lastLampa.getString("cmd"));
+        assertEquals(7, host.lastLampa.getInt("card"));
+    }
+
+    @Test
+    public void lampaOffline() throws Exception {
+        authed();
+        host.lampaAnswer = new LampaHub.Answer(LampaHub.Outcome.OFFLINE, null);
+        session.onLine("{\"t\":\"lampa\",\"op\":\"screen\"}");
+        assertEquals("err", last().getString("t"));
+        assertEquals("lampa_offline", last().getString("code"));
+    }
+
+    @Test
+    public void lampaTimeout() throws Exception {
+        authed();
+        host.lampaAnswer = new LampaHub.Answer(LampaHub.Outcome.TIMEOUT, null);
+        session.onLine("{\"t\":\"lampa\",\"op\":\"screen\"}");
+        assertEquals("lampa_timeout", last().getString("code"));
+    }
+
+    @Test
+    public void lampaBadRequestNeverReachesTheHost() throws Exception {
+        authed();
+        session.onLine("{\"t\":\"lampa\",\"op\":\"nav\",\"dir\":\"x\"}");
+        assertEquals("bad_request", last().getString("code"));
+        assertEquals(null, host.lastLampa);
+    }
+
+    @Test
+    public void lampaBeforeAuthIsRefused() throws Exception {
+        session.onLine("{\"t\":\"lampa\",\"op\":\"screen\"}");
+        assertEquals("unauthorized", last().getString("code"));
+        assertTrue(closed);
+        assertEquals(null, host.lastLampa);
+    }
+
+    @Test
+    public void pushLampaState() throws Exception {
+        session.pushLampaState(true, true);
+        assertTrue(out.isEmpty());
+        authed();
+        out.clear();
+        session.pushLampaState(false, true);
+        JSONObject l = last();
+        assertEquals("lampa_state", l.getString("t"));
+        assertFalse(l.getBoolean("connected"));
+        assertTrue(l.getBoolean("settings"));
     }
 }

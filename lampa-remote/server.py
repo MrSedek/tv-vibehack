@@ -107,7 +107,7 @@ class Hub:
         """Store the plugin's answer; answers nobody waits for (late, unknown id) are dropped."""
         with self._cv:
             cid = result.get("id")
-            if cid in self._waiting:
+            if isinstance(cid, str) and cid in self._waiting:
                 self._results[cid] = {k: v for k, v in result.items() if k != "id"}
                 self._cv.notify_all()
 
@@ -257,6 +257,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.hub.now()["tv_connected"]:
             self._send(409, {"ok": False, "error": "plugin not connected"})
             return
+        if command["cmd"] == "open_card":
+            # `id` on the wire to the plugin is the answer id, so the TMDB id travels as `card`
+            command = {"cmd": "open_card", "card": command["id"], "type": command["type"]}
         command = dict(command, id=uuid.uuid4().hex[:12])
         self.hub.push(command)
         print("command: %s" % json.dumps(command, ensure_ascii=False), flush=True)

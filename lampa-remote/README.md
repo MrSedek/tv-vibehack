@@ -62,7 +62,7 @@ Open `http://<server-ip>:8765/` on a phone: title, episode, progress bar (tap to
   "playing": true,
   "title": "S1 / Серия 2",
   "display": "Ганнибал — S1 / Серия 2",
-  "card": {"id": 40008, "title": "Ганнибал", "original_title": "Hannibal", "year": 2013, "type": "tv"},
+  "card": {"id": 40008, "title": "Ганнибал", "original_title": "Hannibal", "year": 2013, "type": "tv", "poster": "https://image.tmdb.org/t/p/w300/abc.jpg"},
   "season": 1,
   "episode": 2,
   "current": 754.2,
@@ -99,6 +99,40 @@ curl -s -X POST 'http://192.168.1.10:8765/cmd?cmd=rewind&value=-30'
 ```
 
 Commands sent while the player is closed are dropped by the plugin.
+
+### Driving Lampa's screens
+
+These commands work on any Lampa screen, not only in the player, and wait for the plugin's answer
+(at most 5 s; the plugin reads the screen 0.4 s after acting so Lampa can redraw):
+
+| Body | Does |
+|---|---|
+| `{"cmd": "search", "query": "Интерстеллар"}` | open Lampa's search with this text |
+| `{"cmd": "open_card", "id": 157336, "type": "movie"}` | open a TMDB card (`movie` or `tv`) |
+| `{"cmd": "nav", "dir": "down"}` | `up`, `down`, `left`, `right`, `enter`, `back` |
+| `{"cmd": "select", "text": "Смотреть"}` or `{"cmd": "select", "index": 2}` | focus and press an item of `screen.items`; by text: exact match ignoring case, else the first item containing it |
+| `{"cmd": "screen"}`, `GET /screen` | just read the screen |
+
+The answer is `{"ok": true, "screen": {...}}`; on failure `{"ok": false, "error": "...", "screen": {...}}`
+with `error` `"settings"`, `"not found"` or the text of a Lampa exception. `409` means the plugin
+is not polling, `504` that it did not answer within 5 s.
+
+```json
+{
+  "activity": "full", "title": "Интерстеллар", "controller": "content",
+  "settings": false, "player": false, "focused": "Смотреть",
+  "items": [{"i": 0, "text": "Смотреть", "focused": true}, {"i": 1, "text": "Трейлеры", "focused": false}]
+}
+```
+
+`items` are Lampa's selectable elements that are on screen, in document order, at most 50, text
+trimmed to 80 characters. `settings` is true while Lampa's settings are open (the plugin guesses
+this from the active controller's name); `nav` (except `back`) and `select` are then refused with
+`"settings"` so a remote cannot change settings by accident. `GET /now` carries the same
+`settings` flag, and `card.poster` is the card's poster URL (`null` when Lampa has none).
+
+On the owner's home setup the plugin talks to the bridge on the stick
+(`http://127.0.0.1:8765/plugin.js`); this Python server is for a TV without the bridge.
 
 No authentication: anyone on your Wi-Fi can use it. Don't forward the port to the internet.
 

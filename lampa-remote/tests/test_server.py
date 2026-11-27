@@ -200,10 +200,28 @@ class ServerTest(unittest.TestCase):
         _, now = self.json("GET", "/now")
         self.assertIs(now["settings"], True)
 
+    def test_open_card_keeps_card_id_apart_from_answer_id(self):
+        polled = []
+        t = self.plugin_answers({"ok": True}, polled)
+        status, _ = self.json("POST", "/cmd", {"cmd": "open_card", "id": 40008, "type": "tv"})
+        t.join(5)
+        self.assertEqual(status, 200)
+        self.assertEqual(polled[0]["card"], 40008)
+        self.assertEqual(polled[0]["type"], "tv")
+        self.assertIsInstance(polled[0]["id"], str, "id is the answer id")
+
     def test_late_result_is_ignored(self):
         status, r = self.json("POST", "/result", {"id": "000000000000", "ok": True})
         self.assertEqual(status, 200)
         self.assertEqual(r, {"ok": True})
+
+    def test_result_with_unhashable_id_is_ignored(self):
+        for rid in ([], {}):
+            status, r = self.json("POST", "/result", {"id": rid, "ok": True})
+            self.assertEqual(status, 200)
+            self.assertEqual(r, {"ok": True})
+        status, _ = self.json("GET", "/now")
+        self.assertEqual(status, 200)
 
 
 if __name__ == "__main__":

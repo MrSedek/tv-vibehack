@@ -14,6 +14,10 @@
     var BASE = '__LAMPA_REMOTE_BASE__';
     var POLL_TIMEOUT_S = 25;
     var REPORT_EVERY_MS = 1000;
+    var SCREEN_DELAY_MS = 400;   // let Lampa redraw before the screen is read
+    var MAX_ITEMS = 50;
+    var MAX_TEXT = 80;
+    var SETTINGS_EVERY_MS = 1000;
     // "S1 / Серия 2" (Online Mod), "2 сезон 5 серия", "Сезон 3, Серия 7", "S01E05"
     var SEASON_PATTERNS = [/\bS(\d+)/i, /(\d+)\s*сезон/i, /сезон\s*(\d+)/i];
     var EPISODE_PATTERNS = [/S\d+\s*E(\d+)/i, /серия\s*(\d+)/i, /(\d+)\s*серия/i, /\bE(\d+)/i, /episode\s*(\d+)/i];
@@ -25,6 +29,7 @@
     var reportTimer = null;
     var pollFailures = 0;
     var everConnected = false;
+    var settingsWasOpen = false;
 
     function blank() {
         return {
@@ -32,7 +37,8 @@
             playing: false,     // video is running (not paused)
             title: '',          // what the player shows, e.g. "Серия 3"
             display: '',        // card title + episode, ready to show
-            card: null,         // {id, title, original_title, year, type}
+            settings: settingsWasOpen, // Lampa's settings screen is open
+            card: null,         // {id, title, original_title, year, type, poster}
             season: null,       // parsed from the title, e.g. "S1 / Серия 2" -> 1
             episode: null,      // ... -> 2
             current: 0,         // seconds
@@ -88,8 +94,19 @@
             title: movie.title || movie.name || '',
             original_title: movie.original_title || movie.original_name || '',
             year: date ? (parseInt(String(date).slice(0, 4), 10) || null) : null,
-            type: isTv ? 'tv' : 'movie'
+            type: isTv ? 'tv' : 'movie',
+            poster: posterUrl(movie)
         };
+    }
+
+    // The poster as Lampa builds its own image URLs (TMDB.image adds the host and the user's proxy).
+    function posterUrl(movie) {
+        var path = movie && movie.poster_path;
+        if (!path) return null;
+        try {
+            if (Lampa.TMDB && typeof Lampa.TMDB.image === 'function') return Lampa.TMDB.image('t/p/w300' + path);
+        } catch (e) { /* fall back to the plain URL */ }
+        return 'https://image.tmdb.org/t/p/w300' + path;
     }
 
     function updateDisplay() {
@@ -139,7 +156,132 @@
         request('POST', '/state', JSON.stringify(state), 5000, null);
     }
 
+    // Lampa's settings screen takes the controller; its name is a guess until checked on a TV.
+    function settingsOpen() {
+        try {
+            var c = Lampa.Controller && Lampa.Controller.enabled && Lampa.Controller.enabled();
+            return !!(c && /settings/i.test(c.name || ''));
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function watchSettings() {
+        var open = settingsOpen();
+        if (open !== settingsWasOpen) {
+            settingsWasOpen = open;
+            state.settings = open;
+            report(true);
+        }
+        setTimeout(watchSettings, SETTINGS_EVERY_MS);
+    }
+
+    // Selectable elements on screen, in document order: on the screen, not hidden.
+    function visibleItems() {
+        var nodes = document.querySelectorAll('.selector');
+        var items = [];
+        for (var i = 0; i < nodes.length && items.length < MAX_ITEMS; i++) {
+            var r = nodes[i].getBoundingClientRect();
+            if (!(r.width > 0 && r.height > 0)) continue;
+            if (r.right <= 0 || r.bottom <= 0 || r.left >= window.innerWidth || r.top >= window.innerHeight) continue;
+            var text = String(nodes[i].textContent || '').replace(/\s+/g, ' ').replace(/^ | $/g, '').slice(0, MAX_TEXT);
+            items.push({ el: nodes[i], text: text, focused: !!nodes[i].classList.contains('focus') });
+        }
+        return items;
+    }
+
+    function readScreen() {
+        var activity = null, title = '', controller = null, focused = null;
+        try {
+            var a = Lampa.Activity && Lampa.Activity.active && Lampa.Activity.active();
+            if (a) {
+                activity = a.component || null;
+                title = String(a.title || '');
+            }
+        } catch (e) { /* the screen is still worth reporting */ }
+        try {
+            var c = Lampa.Controller && Lampa.Controller.enabled && Lampa.Controller.enabled();
+            controller = (c && c.name) || null;
+        } catch (e) { /* ditto */ }
+        var items = [];
+        var found = document ? visibleItems() : [];
+        for (var i = 0; i < found.length; i++) {
+            items.push({ i: i, text: found[i].text, focused: found[i].focused });
+            if (found[i].focused && focused === null) focused = found[i].text;
+        }
+        return {
+            activity: activity,
+            title: title,
+            controller: controller,
+            settings: settingsOpen(),
+            player: state.active,
+            focused: focused,
+            items: items
+        };
+    }
+
+    // By index, or by text: an exact match ignoring case first, then the first item containing it.
+    function findItem(c) {
+        var items = visibleItems();
+        if (typeof c.index === 'number') return items[c.index] ? items[c.index].el : null;
+        var want = String(c.text || '').replace(/\s+/g, ' ').replace(/^ | $/g, '').toLowerCase();
+        var i;
+        for (i = 0; i < items.length; i++) if (items[i].text.toLowerCase() === want) return items[i].el;
+        for (i = 0; i < items.length; i++) if (items[i].text.toLowerCase().indexOf(want) !== -1) return items[i].el;
+        return null;
+    }
+
+    function press(el) {
+        if (Lampa.Controller && Lampa.Controller.focus) Lampa.Controller.focus(el);
+        var e = document.createEvent('Event');
+        e.initEvent('hover:enter', true, true);
+        el.dispatchEvent(e);
+    }
+
+    function answer(id, ok, error) {
+        setTimeout(function () {
+            var result = { id: id, ok: ok, screen: readScreen() };
+            if (error) result.error = error;
+            request('POST', '/result', JSON.stringify(result), 5000, null);
+        }, SCREEN_DELAY_MS);
+    }
+
+    function runUi(c) {
+        var error = null;
+        try {
+            if (settingsOpen() && (c.cmd === 'select' || (c.cmd === 'nav' && c.dir !== 'back'))) {
+                error = 'settings'; // moving around in the settings could change them
+            } else {
+                switch (c.cmd) {
+                    case 'search': Lampa.Search.open({ input: c.query }); break;
+                    case 'open_card':
+                        Lampa.Activity.push({
+                            url: '', component: 'full', id: c.card, method: c.type, source: 'tmdb',
+                            card: { id: c.card, source: 'tmdb' }
+                        });
+                        break;
+                    case 'nav':
+                        if (c.dir === 'enter') Lampa.Controller.enter();
+                        else if (c.dir === 'back') Lampa.Controller.back();
+                        else Lampa.Controller.move(c.dir);
+                        break;
+                    case 'select':
+                        var el = findItem(c);
+                        if (el) press(el);
+                        else error = 'not found';
+                        break;
+                }
+            }
+        } catch (e) {
+            error = String((e && e.message) || e);
+        }
+        if (c.id) answer(c.id, !error, error);
+    }
+
+    var UI_COMMANDS = { search: 1, open_card: 1, nav: 1, select: 1, screen: 1 };
+
     function exec(c) {
+        if (c && UI_COMMANDS[c.cmd] === 1) return runUi(c);
         if (!c || !state.active) return; // nothing to control while the player is closed
         var video = Lampa.PlayerVideo;
         try {
@@ -271,6 +413,7 @@
         }
 
         poll();
+        setTimeout(watchSettings, SETTINGS_EVERY_MS);
     }
 
     if (window.appready) start();

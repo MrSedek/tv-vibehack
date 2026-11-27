@@ -195,7 +195,7 @@ test('plugin and server: report state and run commands', async () => {
     return s.active && s.playing && s.current === 10 ? s : null;
   }, 'playing state');
   assert.equal(now.display, 'Тестовый сериал — S1 / Серия 1');
-  assert.deepEqual(now.card, { id: 7, title: 'Тестовый сериал', original_title: 'Test Show', year: 2024, type: 'tv' });
+  assert.deepEqual(now.card, { id: 7, title: 'Тестовый сериал', original_title: 'Test Show', year: 2024, type: 'tv', poster: null });
   assert.equal(now.season, 1);
   assert.equal(now.episode, 1);
   assert.equal(now.duration, 100);
@@ -232,4 +232,243 @@ test('plugin and server: report state and run commands', async () => {
   await postJson('/cmd', { cmd: 'play' });
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(Lampa.calls.length, before, 'no player calls while closed');
+});
+
+
+// ---- UI commands: a server of its own per test, so no other plugin steals the commands ----
+
+async function startServer() {
+  const proc = spawn('python3', ['-I', SERVER, '--host', '127.0.0.1', '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const url = await new Promise((resolve, reject) => {
+    let out = '';
+    proc.stdout.on('data', (c) => {
+      out += c;
+      const m = out.match(/Plugin URL for Lampa:\s+(http:\/\/\S+)\/plugin\.js/);
+      if (m) resolve(m[1]);
+    });
+    proc.on('exit', (code) => reject(new Error('server exited ' + code)));
+  });
+  return { proc, url };
+}
+
+function fakeElement(text, rect = { top: 100, left: 100, width: 200, height: 50 }, focused = false) {
+  const el = {
+    textContent: text,
+    events: [],
+    classList: { contains: (name) => name === 'focus' && focused },
+    getBoundingClientRect: () => ({ ...rect, right: rect.left + rect.width, bottom: rect.top + rect.height }),
+    dispatchEvent(e) {
+      el.events.push(e.type);
+    },
+  };
+  return el;
+}
+
+// A plugin in a fake Lampa with a fake DOM, connected to its own server. `ctx.api` talks to that server.
+async function rig(elements, { controller = 'content', player = false } = {}) {
+  const { proc, url } = await startServer();
+  const plugin = await httpRequest('GET', url + '/plugin.js');
+  const Lampa = fakeLampa();
+  // calls come from the plugin's vm realm: copy them so deepEqual compares plain objects
+  const ctx = { Lampa, elements, controller, get calls() { return JSON.parse(JSON.stringify(Lampa.calls)); } };
+  const rec = (name) => (...args) => Lampa.calls.push([name, ...args]);
+  Lampa.Search = { open: rec('Search.open') };
+  Lampa.Activity = { push: rec('Activity.push'), active: () => ({ component: 'main', title: 'Главная' }) };
+  Lampa.Controller = {
+    move: rec('Controller.move'),
+    enter: rec('Controller.enter'),
+    back: rec('Controller.back'),
+    focus: (el) => Lampa.calls.push(['Controller.focus', elements.indexOf(el)]),
+    enabled: () => ({ name: ctx.controller }),
+  };
+  const document = {
+    querySelectorAll: (sel) => (sel === '.selector' ? ctx.elements : []),
+    createEvent: () => ({ initEvent(type) { this.type = type; } }),
+  };
+  const unrefTimeout = (fn, ms) => {
+    const t = setTimeout(fn, ms);
+    t.unref();
+    return t;
+  };
+  const sandbox = { Lampa, document, innerWidth: 1920, innerHeight: 1080, XMLHttpRequest: FakeXHR, setTimeout: unrefTimeout, clearTimeout, console, appready: true };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(plugin.text, sandbox);
+  if (player) Lampa.Player.listener.send('start', { title: 'x' });
+  const get = async (p) => JSON.parse((await httpRequest('GET', url + p)).text);
+  const post = async (p, obj) => JSON.parse((await httpRequest('POST', url + p, JSON.stringify(obj), { 'Content-Type': 'application/json' })).text);
+  await waitFor(async () => (await get('/now')).tv_connected, 'plugin to connect');
+  Lampa.calls.length = 0; // drop the connected notice
+  ctx.get = get;
+  ctx.cmd = (obj) => post('/cmd', obj);
+  ctx.stop = () => proc.kill();
+  return ctx;
+}
+
+const LONG = 'д'.repeat(120);
+function screenElements() {
+  return [
+    fakeElement('  Интерстеллар\n (2014) '),
+    fakeElement('Смотреть', undefined, true),
+    fakeElement('скрытый', { top: 0, left: 0, width: 0, height: 0 }),
+    fakeElement('за краем', { top: 2000, left: 100, width: 200, height: 50 }),
+    fakeElement(LONG),
+  ];
+}
+
+test('ui commands run in Lampa and answer with the screen', async () => {
+  const r = await rig(screenElements());
+  try {
+    const res = await r.cmd({ cmd: 'search', query: 'Интерстеллар' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(r.calls, [['Search.open', { input: 'Интерстеллар' }]]);
+    assert.deepEqual(res.screen.items, [
+      { i: 0, text: 'Интерстеллар (2014)', focused: false },
+      { i: 1, text: 'Смотреть', focused: true },
+      { i: 2, text: 'д'.repeat(80), focused: false },
+    ]);
+    assert.equal(res.screen.focused, 'Смотреть');
+    assert.equal(res.screen.player, false);
+    assert.equal(res.screen.settings, false);
+    assert.equal(res.screen.activity, 'main');
+    assert.equal(res.screen.title, 'Главная');
+    assert.equal(res.screen.controller, 'content');
+    const again = await r.cmd({ cmd: 'screen' });
+    assert.equal(again.ok, true);
+    assert.equal(again.screen.items.length, 3);
+  } finally {
+    r.stop();
+  }
+});
+
+test('screen caps items and reports the player', async () => {
+  const many = [];
+  for (let i = 0; i < 70; i++) many.push(fakeElement('item ' + i));
+  const r = await rig(many, { player: true });
+  try {
+    const res = await r.cmd({ cmd: 'screen' });
+    assert.equal(res.screen.items.length, 50);
+    assert.equal(res.screen.items[49].text, 'item 49');
+    assert.equal(res.screen.player, true);
+  } finally {
+    r.stop();
+  }
+});
+
+test('open_card pushes a TMDB card', async () => {
+  const r = await rig([]);
+  try {
+    const res = await r.cmd({ cmd: 'open_card', id: 40008, type: 'tv' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(r.calls, [['Activity.push', { url: '', component: 'full', id: 40008, method: 'tv', source: 'tmdb', card: { id: 40008, source: 'tmdb' } }]]);
+  } finally {
+    r.stop();
+  }
+});
+
+test('nav moves, enters and goes back', async () => {
+  const r = await rig([]);
+  try {
+    for (const dir of ['up', 'enter', 'back']) assert.equal((await r.cmd({ cmd: 'nav', dir })).ok, true);
+    assert.deepEqual(r.calls, [['Controller.move', 'up'], ['Controller.enter'], ['Controller.back']]);
+  } finally {
+    r.stop();
+  }
+});
+
+test('select by text and by index', async () => {
+  const els = [fakeElement('Интерстеллар (2014)'), fakeElement('Интерстеллар: наука'), fakeElement('Смотреть')];
+  const r = await rig(els);
+  try {
+    let res = await r.cmd({ cmd: 'select', text: 'интерстеллар (2014)' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(r.calls, [['Controller.focus', 0]]);
+    assert.deepEqual(els[0].events, ['hover:enter']);
+
+    res = await r.cmd({ cmd: 'select', text: 'смотр' });
+    assert.equal(res.ok, true);
+    assert.deepEqual(els[2].events, ['hover:enter']);
+
+    res = await r.cmd({ cmd: 'select', text: 'интерстеллар' }); // no exact match: first occurrence
+    assert.equal(res.ok, true);
+    assert.deepEqual(els[0].events, ['hover:enter', 'hover:enter']);
+
+    res = await r.cmd({ cmd: 'select', index: 1 });
+    assert.equal(res.ok, true);
+    assert.deepEqual(els[1].events, ['hover:enter']);
+
+    for (const body of [{ text: 'нет такого' }, { index: 99 }]) {
+      res = await r.cmd({ cmd: 'select', ...body });
+      assert.equal(res.ok, false);
+      assert.equal(res.error, 'not found');
+      assert.equal(res.screen.items.length, 3);
+    }
+  } finally {
+    r.stop();
+  }
+});
+
+test('nav and select are refused while settings are open', async () => {
+  const els = [fakeElement('Пункт')];
+  const r = await rig(els, { controller: 'settings' });
+  try {
+    for (const body of [{ cmd: 'nav', dir: 'down' }, { cmd: 'select', index: 0 }]) {
+      const res = await r.cmd(body);
+      assert.equal(res.ok, false);
+      assert.equal(res.error, 'settings');
+      assert.equal(res.screen.settings, true);
+    }
+    assert.deepEqual(r.calls, []);
+    assert.deepEqual(els[0].events, []);
+    const back = await r.cmd({ cmd: 'nav', dir: 'back' });
+    assert.equal(back.ok, true);
+    assert.deepEqual(r.calls, [['Controller.back']]);
+  } finally {
+    r.stop();
+  }
+});
+
+test('a failing Lampa call is reported with the exception text', async () => {
+  const r = await rig([]);
+  try {
+    r.Lampa.Search.open = () => {
+      throw new Error('boom');
+    };
+    const res = await r.cmd({ cmd: 'search', query: 'x' });
+    assert.equal(res.ok, false);
+    assert.equal(res.error, 'boom');
+    assert.ok(res.screen);
+  } finally {
+    r.stop();
+  }
+});
+
+test('settings flag reaches /now', async () => {
+  const r = await rig([], { controller: 'settings' });
+  try {
+    await waitFor(async () => (await r.get('/now')).settings === true, 'settings flag', 3000);
+    r.controller = 'content';
+    await waitFor(async () => (await r.get('/now')).settings === false, 'settings flag off', 3000);
+  } finally {
+    r.stop();
+  }
+});
+
+test('card poster is reported', async () => {
+  const r = await rig([]);
+  try {
+    r.Lampa.Listener.send('full', { type: 'complite', data: { movie: { id: 1, title: 'A', poster_path: '/abc.jpg' } } });
+    r.Lampa.Player.listener.send('start', { title: 'x' });
+    const now = await waitFor(async () => {
+      const s = await r.get('/now');
+      return s.card ? s : null;
+    }, 'card');
+    assert.ok(now.card.poster.endsWith('/abc.jpg'), now.card.poster);
+    r.Lampa.Listener.send('full', { type: 'complite', data: { movie: { id: 2, title: 'B' } } });
+    r.Lampa.Player.listener.send('start', { title: 'y' });
+    await waitFor(async () => (await r.get('/now')).card?.id === 2, 'second card');
+    assert.equal((await r.get('/now')).card.poster, null);
+  } finally {
+    r.stop();
+  }
 });

@@ -30,3 +30,16 @@ CLOSE_ONLY_LAMPA = "закрыть плеер умеет только Lampa"
 TV_ON_NOTE = (
     "Если ТВ включили своим пультом, tv_on остаётся false, пока что-нибудь не заиграет."
 )
+SKIP_TOO_FAR = "перемотка медиаклавишами — не больше 10 минут за раз"
+KEY_NOT_ALLOWED = "эту кнопку нажимать нельзя"
+SKIP_NEED_MS = "для перемотки нужно указать ms"
+KEYS_NO_SEEK = "этот плеер не сообщает позицию: точная перемотка недоступна"
+KEYS_NO_EPISODES = "этот плеер не умеет переключать серии"
+
+
+def unknown_action(action: str) -> str:
+    return f"неизвестное действие «{action}»"
+
+
+def player_cannot(action: str) -> str:
+    return f"плеер не умеет это действие: {action}"

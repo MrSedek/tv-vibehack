@@ -1,6 +1,12 @@
 import pytest
 
-from tvmcp.errors import CLOSE_ONLY_LAMPA, NOTHING_PLAYING, TvError
+from tvmcp.errors import (
+    CLOSE_ONLY_LAMPA,
+    KEYS_NO_EPISODES,
+    NOTHING_PLAYING,
+    SKIP_TOO_FAR,
+    TvError,
+)
 from tvmcp.playing import MediaAction, describe, pick_source, plan_media
 
 LAMPA = "top.rootu.lampa"
@@ -72,6 +78,29 @@ def test_keys_play(action, key):
 def test_keys_skip(ms, key, n):
     act = plan_media("keys", "skip", ms, KEYS_NOW, LAMPA)
     assert act == MediaAction("keys", None, None, (key,) * n)
+
+
+def test_keys_skip_bounds():
+    assert len(plan_media("keys", "skip", 600_000, KEYS_NOW, LAMPA).keys) == 60
+    assert len(plan_media("keys", "skip", -600_000, KEYS_NOW, LAMPA).keys) == 60
+    for ms in (600_001, -600_001, 10**13):
+        with pytest.raises(TvError) as e:
+            plan_media("keys", "skip", ms, KEYS_NOW, LAMPA)
+        assert str(e.value) == SKIP_TOO_FAR
+
+
+def test_keys_next_text():
+    with pytest.raises(TvError) as e:
+        plan_media("keys", "next", None, KEYS_NOW, LAMPA)
+    assert str(e.value) == KEYS_NO_EPISODES
+
+
+@pytest.mark.parametrize("action", ["play", "pause", "next", "prev"])
+def test_session_positive(action):
+    now = {**LAMPA_NOW, "can": ["pause", "next", "prev"]}
+    assert plan_media("session", action, None, now, LAMPA) == MediaAction(
+        "ctl", action, None, ()
+    )
 
 
 @pytest.mark.parametrize("action", ["seek", "next", "prev", "close"])

@@ -6,6 +6,7 @@ from tvmcp.errors import (
     FORBIDDEN_SCREEN,
     LAMPA_OFFLINE_KEYS,
     LAMPA_SETTINGS,
+    KEY_NOT_ALLOWED,
     UNKNOWN_SCREEN,
 )
 from tvmcp.guard import (
@@ -28,6 +29,10 @@ TABLE = [
     (SETTINGS, None, "BACK", "MEDIA_PLAY", FORBIDDEN_SCREEN),
     (None, None, "MEDIA_PLAY", "DPAD_CENTER", UNKNOWN_SCREEN),
     (None, None, "BACK", "ENTER", UNKNOWN_SCREEN),
+    ("", None, "MEDIA_STOP", "DPAD_CENTER", UNKNOWN_SCREEN),
+    ("  ", None, "HOME", "ENTER", UNKNOWN_SCREEN),
+    (LAMPA, LampaView(False, True), "BACK", "DPAD_UP", LAMPA_OFFLINE_KEYS),
+    ("org.smarttube", IN_SETTINGS, "DPAD_CENTER", None, None),
     (LAMPA, None, "MEDIA_PAUSE", "DPAD_DOWN", LAMPA_OFFLINE_KEYS),
     (LAMPA, OFFLINE, "HOME", "DEL", LAMPA_OFFLINE_KEYS),
     (LAMPA, IN_SETTINGS, "BACK", "MEDIA_PLAY_PAUSE", LAMPA_SETTINGS),
@@ -72,3 +77,24 @@ def test_text_in_smarttube():
 def test_refusal_for_app():
     assert refusal_for_app("com.android.vending", CFG) == FORBIDDEN_APP
     assert refusal_for_app("org.smarttube", CFG) is None
+
+
+def test_text_blank_front_is_unknown():
+    assert refusal_for_text("", None, CFG) == UNKNOWN_SCREEN
+
+
+def test_unpressable_key_refused_in_other_app():
+    assert refusal_for_key("POWER", "org.smarttube", None, CFG) == KEY_NOT_ALLOWED
+
+
+def test_custom_config():
+    cfg = load_config(
+        {"TV_HOST": "x", "FORBIDDEN_PACKAGES": "com.bad", "LAMPA_PACKAGE": "my.lampa"},
+        need_token=False,
+    )
+    assert refusal_for_key("ENTER", "com.bad", None, cfg) == FORBIDDEN_SCREEN
+    assert refusal_for_key("ENTER", SETTINGS, None, cfg) is None
+    assert refusal_for_key("ENTER", "my.lampa", None, cfg) == LAMPA_OFFLINE_KEYS
+    assert refusal_for_key("ENTER", LAMPA, None, cfg) is None
+    assert refusal_for_app("com.bad", cfg) == FORBIDDEN_APP
+    assert refusal_for_app("com.android.vending", cfg) is None

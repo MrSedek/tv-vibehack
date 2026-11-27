@@ -5,7 +5,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from .errors import CLOSE_ONLY_LAMPA, NOTHING_PLAYING, TvError
+from .errors import (
+    CLOSE_ONLY_LAMPA,
+    KEYS_NO_EPISODES,
+    KEYS_NO_SEEK,
+    NOTHING_PLAYING,
+    SKIP_NEED_MS,
+    SKIP_TOO_FAR,
+    TvError,
+    player_cannot,
+    unknown_action,
+)
 
 Source = Literal["session", "keys"]
 
@@ -24,6 +34,9 @@ _PLAY_KEYS = {
     "pause": "MEDIA_PAUSE",
     "toggle": "MEDIA_PLAY_PAUSE",
 }
+
+
+MAX_KEYS_SKIP_MS = 600_000  # 10 minutes: at most 60 presses
 
 
 @dataclass(frozen=True)
@@ -56,23 +69,27 @@ def plan_media(
             return MediaAction("ctl", "close", None, ())
         need = _CAN.get(action)
         if need is None:
-            raise TvError(f"неизвестное действие «{action}»")
+            raise TvError(unknown_action(action))
         if need not in (bridge_now.get("can") or ()):
-            raise TvError(f"плеер не умеет это действие: {action}")
+            raise TvError(player_cannot(action))
         return MediaAction("ctl", action, ms, ())
     if action in _PLAY_KEYS:
         return MediaAction("keys", None, None, (_PLAY_KEYS[action],))
     if action == "skip":
         if ms is None or ms == 0:
-            raise TvError("для перемотки нужно указать ms")
+            raise TvError(SKIP_NEED_MS)
+        if abs(ms) > MAX_KEYS_SKIP_MS:
+            raise TvError(SKIP_TOO_FAR)
         key = "MEDIA_FAST_FORWARD" if ms > 0 else "MEDIA_REWIND"
         count = max(1, int(abs(ms) / 10000 + 0.5))
         return MediaAction("keys", None, None, (key,) * count)
     if action == "close":
         raise TvError(CLOSE_ONLY_LAMPA)
-    if action in ("seek", "next", "prev"):
-        raise TvError("плеер не сообщает позицию: это действие недоступно")
-    raise TvError(f"неизвестное действие «{action}»")
+    if action == "seek":
+        raise TvError(KEYS_NO_SEEK)
+    if action in ("next", "prev"):
+        raise TvError(KEYS_NO_EPISODES)
+    raise TvError(unknown_action(action))
 
 
 def describe(bridge_now: dict | None) -> dict:

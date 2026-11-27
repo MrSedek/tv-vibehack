@@ -22,6 +22,7 @@ from .errors import (
     LAMPA_NOT_IN_FRONT,
     LAMPA_PLUGIN_OFFLINE,
     LAMPA_SELECT_ONE_OF,
+    LAMPA_SETTINGS,
     NEED_PAIR_REMOTE,
     NOTHING_PLAYING,
     POWER_ON,
@@ -35,7 +36,7 @@ from .errors import (
     TvError,
     YOUTUBE_ONE_OF,
 )
-from .guard import refusal_for_app, refusal_for_key, refusal_for_text
+from .guard import LampaView, refusal_for_app, refusal_for_key, refusal_for_text
 from .keys import SETTLE_KEYS, normalize_key
 from .playing import describe, pick_source, plan_media
 from .remote import RemoteLink
@@ -52,6 +53,8 @@ BRIDGE_PACKAGE = "com.gathin.tvbridge"  # its trampoline may show up first when 
 _LAMPA_POLL_S = 0.05
 _PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 _VOLUME_KEYS = {"up": "VOLUME_UP", "down": "VOLUME_DOWN", "mute": "VOLUME_MUTE"}
+_NO_OVERRIDE = object()
+_NOTHING = object()
 
 
 class KeyStep(BaseModel):
@@ -79,9 +82,13 @@ class Tv:
         self._cfg, self._remote, self._bridge = cfg, remote, bridge
         # Everything that presses or opens something goes through this lock, one call at a time.
         self._lock = asyncio.Lock()
-        # A key that may change the screen ended the last call: (front app before it, settle deadline).
-        # The next call waits it out before its own guard checks; a call made later pays nothing.
-        self._pending: tuple[str | None, float] | None = None
+        # Something that may change the screen ended the last call: (front app before it, deadline for
+        # the app change, deadline for Lampa's plugin state). The next call waits it out before its own
+        # guard checks; a call made later pays nothing.
+        self._pending: tuple[str | None, float, float] | None = None
+        # Lampa answered with its settings open: the `bridge.lampa` it had then. Until the bridge pushes
+        # a newer lampa_state (a new object), the guard treats Lampa's settings as open.
+        self._settings_seen_with: object = _NO_OVERRIDE
 
     # ---- helpers -------------------------------------------------------------------------------
 
@@ -95,36 +102,56 @@ class Tv:
         if not self._bridge.connected:
             raise TvError(BRIDGE_OFFLINE)
 
+    def _lampa_view(self) -> LampaView | None:
+        view = self._bridge.lampa
+        if view is self._settings_seen_with:
+            return LampaView(connected=True, settings=True)
+        return view
+
+    def _note_lampa_settings(self) -> None:
+        self._settings_seen_with = self._bridge.lampa
+
     def _refusal(self, key: str) -> str | None:
-        return refusal_for_key(key, self._remote.current_app, self._bridge.lampa, self._cfg)
+        return refusal_for_key(key, self._remote.current_app, self._lampa_view(), self._cfg)
 
     def _text_refusal(self) -> str | None:
-        return refusal_for_text(self._remote.current_app, self._bridge.lampa, self._cfg)
+        return refusal_for_text(self._remote.current_app, self._lampa_view(), self._cfg)
 
     async def _settle(self, before: str | None) -> None:
         """Let a key that may change the screen take effect, so the next guard check sees it.
 
         The front app arrives by push, which needs the event loop: without this wait every key of a
-        sequence would be checked against the app in front before the sequence began.
+        sequence would be checked against the app in front before the sequence began. If the call is
+        cancelled meanwhile, the next call does the waiting.
         """
-        await self._remote.wait_app_change(before, self._cfg.app_settle_timeout_s)
-        if self._lampa_front():
-            await asyncio.sleep(self._cfg.lampa_settle_s)  # for the plugin's lampa_state
+        try:
+            await self._remote.wait_app_change(before, self._cfg.app_settle_timeout_s)
+            if self._lampa_front():
+                await asyncio.sleep(self._cfg.lampa_settle_s)  # for the plugin's lampa_state
+        except asyncio.CancelledError:
+            self._defer_settle(before)
+            raise
 
-    def _defer_settle(self, before: str | None) -> None:
-        """The call ends with a key that may change the screen: the next call settles it."""
-        self._pending = (before, asyncio.get_running_loop().time() + self._cfg.app_settle_timeout_s)
+    def _defer_settle(
+        self, before: str | None, *, app_until: float | None = None, lampa_until: float | None = None
+    ) -> None:
+        """This call ends with something that may change the screen: the next call settles it."""
+        now = asyncio.get_running_loop().time()
+        if app_until is None:
+            app_until = now + self._cfg.app_settle_timeout_s
+        if lampa_until is None:
+            lampa_until = app_until + self._cfg.lampa_settle_s
+        self._pending = (before, app_until, lampa_until)
 
     async def _settle_pending(self) -> None:
         if self._pending is None:
             return
-        (before, deadline), self._pending = self._pending, None
+        before, app_until, lampa_until = self._pending
         loop = asyncio.get_running_loop()
-        await self._remote.wait_app_change(before, max(0.0, deadline - loop.time()))
-        if self._lampa_front():
-            rest = deadline + self._cfg.lampa_settle_s - loop.time()
-            if rest > 0:
-                await asyncio.sleep(rest)
+        await self._remote.wait_app_change(before, max(0.0, app_until - loop.time()))
+        if self._lampa_front() and (rest := lampa_until - loop.time()) > 0:
+            await asyncio.sleep(rest)
+        self._pending = None  # only now: a call cancelled while waiting leaves it to the next one
 
     @contextlib.asynccontextmanager
     async def _exclusive(self):
@@ -133,17 +160,21 @@ class Tv:
             await self._settle_pending()
             yield
 
-    async def _open(self, link: str) -> str | None:
+    async def _open(self, link: str, timeout: float | None = None) -> str | None:
         """Open a link and hold on until the new app is in front, so a queued call is checked against it."""
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + OPEN_SETTLE_S
+        deadline = loop.time() + (OPEN_SETTLE_S if timeout is None else timeout)
         seen = self._remote.current_app
         self._remote.open_link(link)
-        while (remaining := deadline - loop.time()) > 0:
-            app = await self._remote.wait_app_change(seen, remaining)
-            if app is None or app != BRIDGE_PACKAGE:
-                break
-            seen = app  # the bridge's trampoline: wait for the app it opens
+        try:
+            while (remaining := deadline - loop.time()) > 0:
+                app = await self._remote.wait_app_change(seen, remaining)
+                if app is None or app != BRIDGE_PACKAGE:
+                    break
+                seen = app  # the bridge's trampoline: wait for the app it opens
+        except asyncio.CancelledError:
+            self._defer_settle(seen, app_until=deadline)
+            raise
         return self._remote.current_app or None
 
     def _lampa_front(self) -> bool:
@@ -161,6 +192,12 @@ class Tv:
                 raise TvError(LAMPA_PLUGIN_OFFLINE)
             await asyncio.sleep(_LAMPA_POLL_S)
 
+    def _check_lampa_reply(self, reply: dict) -> dict:
+        screen = reply.get("screen") if isinstance(reply, dict) else None
+        if isinstance(screen, dict) and screen.get("settings") is True:
+            self._note_lampa_settings()
+        return reply
+
     async def _lampa(self, op: str, **fields) -> dict:
         """Bring Lampa to the front if needed, wait for its plugin, then run a command in it."""
         async with self._exclusive():
@@ -169,11 +206,20 @@ class Tv:
                 self._need_remote()
             self._need_bridge()  # before opening anything: an offline bridge leaves the TV alone
             if opening:
-                before = self._remote.current_app
-                self._remote.open_link(f"tvbridge://open?app={self._cfg.lampa_package}")
-                await self._remote.wait_app_change(before, LAMPA_START_S)
+                await self._open(f"tvbridge://open?app={self._cfg.lampa_package}", LAMPA_START_S)
             await self._wait_lampa_plugin()
-            return await self._bridge.lampa_op(op, **fields)
+            try:
+                reply = await self._bridge.lampa_op(op, **fields)
+            except TvError as e:
+                if str(e) == LAMPA_SETTINGS:
+                    self._note_lampa_settings()
+                raise
+            finally:
+                # The plugin reports Lampa's settings through a slow watcher: give it time before
+                # the next call's guard check (and catch Lampa closing on Back).
+                now = asyncio.get_running_loop().time()
+                self._defer_settle(self._remote.current_app, lampa_until=now + self._cfg.lampa_settle_s)
+            return self._check_lampa_reply(reply)
 
     # ---- tools ---------------------------------------------------------------------------------
 
@@ -188,7 +234,7 @@ class Tv:
         if playing is None:
             playing = {"source": None}
             problems.append(BAD_NOW)
-        lampa = b.lampa
+        lampa = self._lampa_view()
         return {
             "tv_on": b.tv_on,
             "stick_screen_on": r.is_on,
@@ -204,6 +250,14 @@ class Tv:
             "note": TV_ON_NOTE,
         }
 
+    async def _press_and_defer(self, key: str) -> None:
+        """Press a key that may change the screen as the call's last; the next call settles it."""
+        before = self._remote.current_app
+        try:
+            await self._remote.press(key)
+        finally:
+            self._defer_settle(before)
+
     async def power(self, on: bool) -> dict:
         async with self._exclusive():
             if on:
@@ -212,18 +266,14 @@ class Tv:
                 self._need_remote()
                 # A lit stick screen means the TV just needs waking through CEC: Home does it.
                 key = "HOME" if self._remote.is_on else "POWER"
-                before = self._remote.current_app
-                await self._remote.press(key)
-                self._defer_settle(before)
+                await self._press_and_defer(key)
                 with contextlib.suppress(TvError):
                     await self._bridge.tell_tv_on()  # only a hint for the bridge
                 return {"pressed": key, "message": POWER_ON}
             if self._remote.is_on is False:
                 return {"pressed": None, "message": TV_ALREADY_OFF}  # Power would wake it up
             self._need_remote()
-            before = self._remote.current_app
-            await self._remote.press("POWER")
-            self._defer_settle(before)
+            await self._press_and_defer("POWER")
             return {"pressed": "POWER", "message": TV_TURNING_OFF}
 
     async def press(self, steps: list[KeyStep]) -> dict:
@@ -234,30 +284,33 @@ class Tv:
             self._need_remote()
             loop = asyncio.get_running_loop()
             started = loop.time()
-            del_before: str | None = None  # the front app before the current run of DELs
-            for i, (key, long) in enumerate(presses):
-                if loop.time() - started > PRESS_BUDGET_S:
-                    return {"pressed": i, "refused": PRESS_TOO_LONG}
-                refusal = self._refusal(key)  # before every key, against the screen as it is now
-                if refusal:
-                    return {"pressed": i, "refused": refusal}
-                before = self._remote.current_app
-                await self._remote.press(key, long=long)
-                following = presses[i + 1][0] if i + 1 < len(presses) else None
-                if key == "DEL":
+            # The front app before pressed keys that may have changed the screen and are not settled
+            # yet. However the call ends (refusal, time budget, error, cancellation), the next one
+            # settles what is left.
+            unsettled = _NOTHING
+            try:
+                for i, (key, long) in enumerate(presses):
+                    if loop.time() - started > PRESS_BUDGET_S:
+                        return {"pressed": i, "refused": PRESS_TOO_LONG}
+                    refusal = self._refusal(key)  # before every key, against the screen as it is now
+                    if refusal:
+                        return {"pressed": i, "refused": refusal}
+                    changes_screen = key == "DEL" or key in SETTLE_KEYS
+                    if changes_screen and unsettled is _NOTHING:
+                        unsettled = self._remote.current_app
+                    await self._remote.press(key, long=long)
+                    following = presses[i + 1][0] if i + 1 < len(presses) else None
                     # DEL works as Back in some apps (WebView ones such as Lampa): settle after a run.
-                    if del_before is None:
-                        del_before = before
-                    if following == "DEL":
+                    if not changes_screen or (key == "DEL" and following == "DEL"):
                         continue
-                    before, del_before = del_before, None
-                elif key not in SETTLE_KEYS:
-                    continue
-                if following is None:
-                    self._defer_settle(before)
-                else:
+                    if following is None:
+                        break  # the last key: the next call settles it
+                    before, unsettled = unsettled, _NOTHING
                     await self._settle(before)
-            return {"pressed": len(presses), "refused": None}
+                return {"pressed": len(presses), "refused": None}
+            finally:
+                if unsettled is not _NOTHING:
+                    self._defer_settle(unsettled)
 
     async def type(self, text: str, clear: int = 0, enter: bool = False) -> dict:
         out = {"cleared": 0, "typed": False, "entered": False, "refused": None}
@@ -266,32 +319,36 @@ class Tv:
             out["refused"] = self._text_refusal()
             if out["refused"]:
                 return out
-            if clear:
-                before = self._remote.current_app
-                for _ in range(clear):
-                    await self._remote.press("DEL")
-                    out["cleared"] += 1
-                # DEL works as Back in some apps (WebView ones such as Lampa): look again.
-                if not text and not enter:
-                    self._defer_settle(before)
-                    out["typed"] = True
-                    return out
-                await self._settle(before)
-                out["refused"] = self._text_refusal()
-                if out["refused"]:
-                    return out
-            if text:
-                self._remote.type_text(text)
-            out["typed"] = True
-            if enter:
-                out["refused"] = self._refusal("ENTER")
-                if out["refused"]:
-                    return out
-                before = self._remote.current_app
-                await self._remote.press("ENTER")
-                self._defer_settle(before)
-                out["entered"] = True
-            return out
+            unsettled = _NOTHING  # as in press()
+            try:
+                if clear:
+                    unsettled = self._remote.current_app
+                    for _ in range(clear):
+                        await self._remote.press("DEL")
+                        out["cleared"] += 1
+                    if not text and not enter:
+                        out["typed"] = True
+                        return out
+                    # DEL works as Back in some apps (WebView ones such as Lampa): look again.
+                    before, unsettled = unsettled, _NOTHING
+                    await self._settle(before)
+                    out["refused"] = self._text_refusal()
+                    if out["refused"]:
+                        return out
+                if text:
+                    self._remote.type_text(text)
+                out["typed"] = True
+                if enter:
+                    out["refused"] = self._refusal("ENTER")
+                    if out["refused"]:
+                        return out
+                    unsettled = self._remote.current_app
+                    await self._remote.press("ENTER")
+                    out["entered"] = True
+                return out
+            finally:
+                if unsettled is not _NOTHING:
+                    self._defer_settle(unsettled)
 
     async def volume(self, action: Literal["up", "down", "mute"], steps: int = 1) -> dict:
         key = _VOLUME_KEYS[action]
@@ -382,7 +439,7 @@ class Tv:
         self._need_bridge()
         if not self._lampa_front():
             raise TvError(LAMPA_NOT_IN_FRONT)
-        return await self._bridge.lampa_op("screen")
+        return self._check_lampa_reply(await self._bridge.lampa_op("screen"))
 
     async def lampa_select(self, text: str | None = None, index: int | None = None) -> dict:
         text = text if text and text.strip() else None

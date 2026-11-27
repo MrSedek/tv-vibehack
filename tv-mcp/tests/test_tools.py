@@ -35,6 +35,7 @@ from tvmcp.errors import (
     UNKNOWN_SCREEN,
     YOUTUBE_ONE_OF,
 )
+from tvmcp.errors import TvError
 from tvmcp.guard import LampaView
 from tvmcp.remote import RemoteLink
 from tvmcp.tools import build_server
@@ -741,3 +742,143 @@ async def test_media_with_malformed_capabilities_is_refused(rig):
         await server.call_tool("tv_media", {"action": "pause"})
     assert not isinstance(e.value, UnexpectedToolError)  # a refusal the model can read, not a crash
     assert bridge.calls == []
+
+
+# ---- fix round 3 -------------------------------------------------------------------------------
+
+
+def slow_rig(tmp_path, **cfg):
+    remote, bridge = FakeRemote(), FakeBridge()
+    cfg.setdefault("app_settle_timeout_s", 0.4)
+    return remote, bridge, build_server(Tv(make_cfg(tmp_path, **cfg), remote, bridge))
+
+
+async def test_del_run_cut_by_the_time_budget_settles_in_the_next_call(tmp_path, monkeypatch):
+    monkeypatch.setattr(tv_mod, "PRESS_BUDGET_S", 0.05)
+    remote, _, server = slow_rig(tmp_path)
+    remote.press_delay = 0.02
+    first = []
+
+    def on_press(key):
+        if key == "DEL" and not first:
+            first.append(1)
+            later(remote, 0.1, SETTINGS)
+
+    remote.on_press = on_press
+    a, b = await asyncio.gather(
+        server.call_tool("tv_press", {"steps": [{"key": "DEL", "times": 20}]}),
+        server.call_tool("tv_press", {"steps": [{"key": "ENTER"}]}),
+    )
+    assert a.structured_content["refused"] == PRESS_TOO_LONG
+    assert b.structured_content == {"pressed": 0, "refused": FORBIDDEN_SCREEN}
+
+
+async def cancel_then_check(server, first_tool, first_args, *, cancel_at=0.05, key="ENTER"):
+    """Start a call, cancel it mid-wait, then a third call must still see the delayed screen change."""
+    first = asyncio.create_task(server.call_tool(first_tool, first_args))
+    await asyncio.sleep(cancel_at)
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    return (await server.call_tool("tv_press", {"steps": [{"key": key}]})).structured_content
+
+
+async def test_cancelled_waiter_keeps_the_pending_settle(tmp_path):
+    remote, _, server = slow_rig(tmp_path)
+    remote.on_press = lambda key: later(remote, 0.2, SETTINGS) if key == "BACK" else None
+    await call(server, "tv_press", steps=[{"key": "BACK"}])
+    # B waits out BACK's settle, is cancelled; C must still wait for it.
+    assert await cancel_then_check(server, "tv_press", {"steps": [{"key": "DPAD_UP"}]}) == {
+        "pressed": 0, "refused": FORBIDDEN_SCREEN,
+    }
+    assert remote.keys() == ["BACK"]
+
+
+@pytest.mark.parametrize(
+    "tool, args, trigger",
+    [
+        ("tv_press", {"steps": [{"key": "ENTER"}, {"key": "DPAD_DOWN"}]}, "ENTER"),
+        ("tv_press", {"steps": [{"key": "DEL"}, {"key": "DPAD_DOWN"}]}, "DEL"),
+        ("tv_type", {"text": "abc", "clear": 2}, "DEL"),
+    ],
+)
+async def test_cancelled_during_an_in_call_settle_defers_it(tmp_path, tool, args, trigger):
+    remote, _, server = slow_rig(tmp_path)
+    remote.on_press = lambda key: later(remote, 0.2, SETTINGS) if key == trigger else None
+    assert await cancel_then_check(server, tool, args) == {"pressed": 0, "refused": FORBIDDEN_SCREEN}
+    assert "DPAD_DOWN" not in remote.keys() and ("text", "abc") not in remote.sent
+
+
+async def test_cancelled_open_defers_the_settle(tmp_path, monkeypatch):
+    monkeypatch.setattr(tv_mod, "OPEN_SETTLE_S", 1.0)
+    remote, bridge, server = slow_rig(tmp_path)
+    bridge.lampa = LampaView(connected=False, settings=False)
+    remote.on_link = lambda link: later(remote, 0.2, LAMPA)
+    got = await cancel_then_check(server, "tv_open_app", {"package": LAMPA}, key="DPAD_DOWN")
+    assert got == {"pressed": 0, "refused": LAMPA_OFFLINE_KEYS}
+
+
+async def test_lampa_screen_in_settings_refuses_keys_until_the_next_state(rig):
+    remote, bridge, server = rig
+    remote.current_app = LAMPA
+    bridge.lampa = LampaView(connected=True, settings=False)
+    bridge.lampa_replies.append({"ok": True, "screen": {"activity": "settings", "settings": True}})
+    await call(server, "lampa_nav", direction="enter")
+    r = await call(server, "tv_press", steps=[{"key": "DPAD_DOWN"}])
+    assert r == {"pressed": 0, "refused": LAMPA_SETTINGS}
+    assert (await call(server, "tv_type", text="x"))["refused"] == LAMPA_SETTINGS
+    assert (await call(server, "tv_status"))["lampa"] == {"connected": True, "settings": True}
+    bridge.lampa = LampaView(connected=True, settings=False)  # the plugin's next state: settings closed
+    r = await call(server, "tv_press", steps=[{"key": "DPAD_DOWN"}])
+    assert r == {"pressed": 1, "refused": None}
+
+
+async def test_lampa_settings_refusal_from_the_plugin_is_remembered(rig):
+    remote, bridge, server = rig
+    remote.current_app = LAMPA
+    bridge.lampa = LampaView(connected=True, settings=False)
+    bridge.lampa_replies.append(TvError(LAMPA_SETTINGS))
+    with pytest.raises(ToolError, match=LAMPA_SETTINGS):
+        await server.call_tool("lampa_select", {"text": "Плагины"})
+    r = await call(server, "tv_press", steps=[{"key": "ENTER"}])
+    assert r == {"pressed": 0, "refused": LAMPA_SETTINGS}
+
+
+async def test_lampa_op_leaves_a_settle_for_the_plugin_state(tmp_path):
+    """The plugin reports settings through a slow watcher: the next call waits lampa_settle_s for it."""
+    remote, bridge, server = slow_rig(tmp_path, app_settle_timeout_s=0.05, lampa_settle_s=0.4)
+    remote.current_app = LAMPA
+    bridge.lampa = LampaView(connected=True, settings=False)
+
+    async def op(*a, **kw):  # Lampa's settings open; the watcher reports it 0.2 s later
+        asyncio.get_running_loop().call_later(
+            0.2, setattr, bridge, "lampa", LampaView(connected=True, settings=True)
+        )
+        return {"ok": True, "screen": {"settings": False}}
+
+    bridge.lampa_op = op
+    _, pressed = await asyncio.gather(
+        server.call_tool("lampa_nav", {"direction": "enter"}),
+        server.call_tool("tv_press", {"steps": [{"key": "DPAD_DOWN"}]}),
+    )
+    assert pressed.structured_content == {"pressed": 0, "refused": LAMPA_SETTINGS}
+
+
+async def test_lampa_open_waits_past_the_bridge_trampoline(rig):
+    remote, bridge, server = rig
+    bridge.lampa = LampaView(connected=True, settings=False)  # the plugin is up in the background
+    seen = []
+    real_op = bridge.lampa_op
+
+    async def op(name, **fields):
+        seen.append(remote.current_app)
+        return await real_op(name, **fields)
+
+    bridge.lampa_op = op
+
+    def on_link(link):
+        later(remote, 0.01, tv_mod.BRIDGE_PACKAGE)
+        later(remote, 0.1, LAMPA)
+
+    remote.on_link = on_link
+    await call(server, "lampa_search", query="Дюна")
+    assert seen == [LAMPA]

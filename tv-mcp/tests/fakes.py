@@ -373,5 +373,8 @@ class FakeBridge:
         self._need()
         self.calls.append(("lampa", op, fields))
         if self.lampa_replies:
-            return self.lampa_replies.popleft()
+            reply = self.lampa_replies.popleft()
+            if isinstance(reply, BaseException):
+                raise reply
+            return reply
         return {"ok": True, "screen": {"title": "Lampa"}}

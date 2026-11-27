@@ -39,6 +39,7 @@ step with screenshots from the TV. If you'd rather do it by hand, the pieces are
 | [`tools/b64push.py`](tools/b64push.py) | Uploads larger files (APKs) as base64 chunks with an md5 check. |
 | [`tools/disable.sh`](tools/disable.sh), [`tools/restore.sh`](tools/restore.sh) | Apply or undo a debloat list. |
 | [`examples/`](examples/) | Per-TV debloat lists. Add yours, see [CONTRIBUTING.md](CONTRIBUTING.md). |
+| [`lampa-remote/`](lampa-remote/) | See what Lampa plays and control it from a phone or over HTTP: a Lampa plugin plus a tiny server for a NAS or any always-on box. |
 
 ## The launcher
 

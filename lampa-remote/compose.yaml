@@ -1,0 +1,7 @@
+services:
+  lampa-remote:
+    build: .
+    container_name: lampa-remote
+    ports:
+      - "8765:8765"
+    restart: unless-stopped

@@ -18,3 +18,4 @@ backup/
 # signing keys live outside the repo
 *.jks
 *.keystore
+__pycache__/

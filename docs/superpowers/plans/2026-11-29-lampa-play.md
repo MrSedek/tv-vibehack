@@ -79,6 +79,7 @@ launcher/bridge/src/test/java/com/gathin/tvbridge/
   WireTest.java, LampaHubTest.java, LampaShelfTest.java      Task 4
 tv-mcp/tvmcp/choose.py (новый), tv.py, tools.py, bridge.py, errors.py, README.md      Task 5
 tv-mcp/tests/test_choose.py (новый), test_tools.py           Task 5
+tv-mcp/tvmcp/vk.py (новый), app.py, youtube.py, config.py   Task 7 (порядок: 3 → 4 → 5 → 7 → 6)
 docs/superpowers/notes/2026-11-29-lampa-play-spike.md        Task 1, Task 6
 ```
 
@@ -194,12 +195,16 @@ TIMECODE=<значение настройки продолжения просм�
   `LampaHub.ask(JSONObject command, long waitMs)` (старый `ask(command)` = с 5000 мс), `LampaHub.WATCH_WAIT_MS =
   30_000`; `TvHost.lampa` ждёт `WATCH_WAIT_MS` для `watch`; `LampaShelf.watchCommand(String mediaId)` вместо
   `openCommand` → `{cmd:"watch", card, type}`; трамплин ставит её в очередь.
+- Produces (дополнение «какое приложение для чего»): трамплин понимает `tvbridge://open?app=<пакет>&url=<ссылка>`
+  (`ACTION_VIEW` с этим пакетом; только `http`/`https`) и `tvbridge://open?app=<пакет>&search=<запрос>`
+  (`ACTION_SEARCH` с `SearchManager.QUERY`, 1–200 символов); пакет не установлен — как сейчас для `app`.
 
 - [ ] **Step 1: Тесты** — `WireTest.lampaFindWatchOpenParse` (поля и команды), `WireTest.lampaNewOpsRejectBad`
   (пустой `query`, `id` 0, `type` `show`, `section` `settings`, `section` не строка), `WireTest.lampaAnswerPassesData`;
   `LampaHubTest.askWaitsAsLongAsAsked` (ответ через 100 мс: `ask(c, 50)` — `TIMEOUT`, `ask(c, 500)` — `OK`);
   `LampaShelfTest.watchCommandFromMediaId` (`tmdb:tv:1399` → `{cmd:"watch", card:1399, type:"tv"}`; плохие id →
-  `null`).
+  `null`); `TrampolineLinkTest` — разбор `app`+`url` (не http/https — отказ) и `app`+`search` (пустой, 201 символ
+  — отказ).
 - [ ] **Step 2:** падают; **Step 3:** реализация, `versionCode 6`, `versionName '1.5'`; **Step 4:** все тесты
   моста зелёные, `:bridge:assembleDebug` собирается (плагин упаковывается).
 - [ ] **Step 5: Commit** `"Bridge 1.5: find, watch and open for Lampa; the shelf plays Lampa"`.
@@ -237,6 +242,29 @@ TIMECODE=<значение настройки продолжения просм�
 
 ---
 
+### Task 7: tv-mcp — какое приложение для чего
+
+**Files:** Modify `tv-mcp/tvmcp/app.py` (инструкции сервера), `tvmcp/tools.py`, `tvmcp/tv.py`, `tvmcp/config.py`,
+`tvmcp/youtube.py`, `tvmcp/errors.py`, `README.md`; Create `tvmcp/vk.py`; тесты.
+
+**Interfaces:**
+- Consumes: трамплин `open?app=&url=` и `open?app=&search=` (Task 4); `Tv._open`, конфиг.
+- Produces: инструкции MCP-сервера с тремя правилами (дизайн, «Дополнение»); `youtube` открывает ссылку через
+  мост в `YOUTUBE_APP` (по умолчанию `org.smarttube.beta`), мост недоступен — обычной ссылкой; инструмент
+  `vk_video(query: str | None, url: str | None)` в `VK_APP` (по умолчанию `com.vk.tv`): ссылка — только
+  `vk.com/video…`/`vkvideo.ru/video…` (иначе «разрешены только ссылки VK Видео»), поиск — способ из переменной
+  `VK_SEARCH` (`link` — `https://vk.com/video?q=…` через `url`; `search` — через `search`), по умолчанию `link`.
+
+- [ ] **Step 1: Тесты** — инструкции сервера содержат три правила (`initialize` отдаёт `instructions`);
+  `test_youtube_opens_in_smarttube_beta` (ссылка уходит в `tvbridge://open?app=org.smarttube.beta&url=…`, кодировка
+  запроса сохранена); `test_youtube_without_bridge_uses_plain_link`; `test_vk_video_link_checked` (чужой хост,
+  `javascript:`, userinfo — отказ); `test_vk_video_search_link` и `test_vk_video_search_intent` (по `VK_SEARCH`);
+  `test_vk_video_one_of`; описания и аннотации новых инструментов.
+- [ ] **Step 2:** падают; **Step 3:** реализация; **Step 4:** `uv run pytest -q`; **Step 5: Commit**
+  `"tv-mcp: SmartTube beta for YouTube, vk_video for VK, and which app for what"`.
+
+---
+
 ### Task 6: Мост 1.5 на стике и проверка с владельцем
 
 Контролёр, с владельцем. Предупредить: перезапуск Lampa прервёт просмотр.
@@ -251,6 +279,8 @@ TIMECODE=<значение настройки продолжения просм�
 - [ ] **Step 4:** меню после нажатия у двух-трёх источников; время загрузки укладывается в 20 с (иначе поднять
   `WATCH_LIST_MS` и ожидания по цепочке, с тестами).
 - [ ] **Step 5:** каждый раздел `open`; полка лаунчера (Lampa закрыта и открыта) и `tv_continue` — включается.
+- [ ] **Step 5b:** `youtube` — поиск открывается в SmartTube beta без выбора приложения; `vk_video` — какой способ
+  поиска (`link` или `search`) показывает результаты; записать и выставить `VK_SEARCH` по умолчанию (с тестом).
 - [ ] **Step 6:** записать находки; правки кода — через ревью задачи; обновить `tv-mcp` на NAS — владелец по
   runbook (шаги 2.1 и «Обновление»).
 - [ ] **Step 7: Commit** находок и правок.

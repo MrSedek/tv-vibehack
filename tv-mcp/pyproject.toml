@@ -7,6 +7,7 @@ dependencies = [
     "mcp",
     "androidtvremote2==0.3.2",
     "uvicorn",
+    "segno",
 ]
 
 [project.scripts]

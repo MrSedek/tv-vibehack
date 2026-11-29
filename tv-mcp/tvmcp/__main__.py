@@ -22,11 +22,16 @@ from .errors import (
     PAIR_CODE_PROMPT,
     PAIR_FAILED,
     PAIR_WRONG_CODE,
+    QR_BAD_URL,
+    QR_NEED_TOKEN,
+    QR_NEED_URL,
+    QR_WARNING,
     REMOTE_PAIRED,
     STICK_OFFLINE,
     TvError,
     state_dir_unavailable,
 )
+from .qr import render, tolk_link
 from .remote import RemoteLink, pair_remote
 from .tv import Tv
 
@@ -107,6 +112,23 @@ def _short(e: BaseException, state_dir: Path) -> str:
     return f"{PAIR_FAILED}: {type(e).__name__}: {e}"
 
 
+def _qr(url: str | None, name: str) -> int:
+    token = (os.environ.get("MCP_TOKEN") or "").strip()
+    address = (url or os.environ.get("PUBLIC_URL") or "").strip()
+    error = (
+        QR_NEED_TOKEN if not token
+        else QR_NEED_URL if not address
+        else QR_BAD_URL if not address.startswith(("https://", "http://"))
+        else None
+    )
+    if error:
+        print(error, file=sys.stderr)
+        return 2
+    print(render(tolk_link(address, name, token)))
+    print(QR_WARNING)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tvmcp", description="MCP server that drives an Android TV stick.")
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
@@ -114,7 +136,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("pair-remote", help="pair with the stick's Remote service: type the code shown on the TV")
     sub.add_parser("pair-bridge", help="pair with the bridge app: the TV opens a link to confirm")
     sub.add_parser("status", help="print what the stick reports; exit 1 if a link is down")
+    qr = sub.add_parser("qr", help="print a QR code for the Tolk app (needs MCP_TOKEN and a URL, not TV_HOST)")
+    qr.add_argument("--url", help="public address of /mcp (default: PUBLIC_URL)")
+    qr.add_argument("--name", default="ТВ", help="server name in Tolk (default: ТВ)")
     args = parser.parse_args(argv)
+    if args.command == "qr":
+        return _qr(args.url, args.name)
 
     serving = args.command == "serve"
     handler = logging.StreamHandler()

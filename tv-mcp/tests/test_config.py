@@ -52,7 +52,8 @@ def test_blank_values_fall_back_to_defaults():
     assert c.lampa_package == "top.rootu.lampa"
     assert c.state_dir == Path("/state")
     assert c.port == 8000 and c.host == "0.0.0.0"
-    assert c.app_settle_timeout_s == 1.0
+    assert c.app_settle_timeout_s == 2.8
+    assert "android" in c.forbidden_packages
     assert c.youtube_link_style == "https"
 
 

@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .errors import TvError
@@ -34,12 +35,21 @@ def _tv_errors(fn):
     return wrapper
 
 
+# Tools that change nothing; Tolk decides by this hint whether to ask for confirmation.
+READ_ONLY_TOOLS = frozenset({"tv_status", "tv_apps", "tv_continue_list", "lampa_screen"})
+
+
 def build_server(tv: Tv) -> MCPServer:
     server = MCPServer("tv-mcp", instructions=INSTRUCTIONS)
 
     def tool(name: str, description: str):
+        read_only = name in READ_ONLY_TOOLS
+        annotations = ToolAnnotations(readOnlyHint=True) if read_only else ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False
+        )
+
         def register(fn):
-            server.add_tool(_tv_errors(fn), name=name, description=description)
+            server.add_tool(_tv_errors(fn), name=name, description=description, annotations=annotations)
             return fn
 
         return register

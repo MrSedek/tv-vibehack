@@ -104,6 +104,16 @@ async def test_tool_names(rig):
     assert "stick" in desc["tv_volume"].lower()
 
 
+async def test_annotations(rig):
+    _, _, server = rig
+    read_only = {"tv_status", "tv_apps", "tv_continue_list", "lampa_screen"}
+    for t in await server.list_tools():
+        assert t.annotations is not None, t.name
+        assert t.annotations.read_only_hint is (t.name in read_only), t.name
+        if t.name not in read_only:
+            assert t.annotations.destructive_hint is False, t.name
+
+
 async def test_status_shows_lampa(rig):
     remote, bridge, server = rig
     remote.current_app = LAMPA

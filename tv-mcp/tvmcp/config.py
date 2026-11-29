@@ -9,15 +9,15 @@ from pathlib import Path
 
 from .errors import TvError
 
-# Provisional defaults from the stick spike notes
-# (docs/superpowers/notes/2026-11-27-tv-mcp-spike.md); update them here only.
+# Defaults from the stick spike notes (docs/superpowers/notes/2026-11-27-tv-mcp-spike.md);
+# update them here only.
 LAMPA_PACKAGE = "top.rootu.lampa"
 FORBIDDEN_PACKAGES = (
     "com.android.tv.settings,com.android.vending,"
-    "com.google.android.packageinstaller,com.android.packageinstaller"
+    "com.google.android.packageinstaller,com.android.packageinstaller,android"
 )
 YOUTUBE_LINK_STYLE = "https"
-APP_SETTLE_TIMEOUT_S = "1.0"
+APP_SETTLE_TIMEOUT_S = "2.8"
 MAX_APP_SETTLE_TIMEOUT_S = 5.0  # it holds the lock after keys that may change the screen
 
 LAMPA_SETTLE_S = 1.5

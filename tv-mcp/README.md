@@ -81,8 +81,26 @@ claude mcp add --transport http tv http://127.0.0.1:8000/mcp --header "Authoriza
 the port to the internet**: there is one shared token and the server can press any key on the TV.
 Put it behind a gateway that authenticates. When the gateway runs in the same Docker network, don't
 publish the port at all: drop `-p` and point the gateway at `http://tv-mcp:8000/mcp`. The container
-has no baked-in user; set one in compose (`user:`) that can write the state volume. The image's
+runs as `tvmcp` (uid 10001), who owns `/state`; a new named volume inherits that owner. The image's
 `HEALTHCHECK` calls `/health` on `PORT`.
+
+## На NAS
+
+`compose.yaml` runs the server behind Traefik (external network `traefik_default`, no published port) at
+`https://tv-mcp.${DOMAIN:-nas.sedek.eu}/mcp`.
+
+```bash
+cp .env.example .env            # set TV_HOST and MCP_TOKEN (openssl rand -hex 32)
+docker compose build
+docker compose run --rm tv-mcp tvmcp pair-remote    # type the code shown on the TV
+docker compose run --rm tv-mcp tvmcp pair-bridge
+docker compose up -d
+docker compose exec tv-mcp tvmcp qr                 # QR code for the Tolk app
+```
+
+`tvmcp qr [--url URL] [--name NAME]` needs only `MCP_TOKEN` and the address (`--url` or `PUBLIC_URL`),
+not `TV_HOST`. The QR code carries the access token: scan it inside Tolk, not with the system camera,
+and do not forward a screenshot. Restart the container after pairing (`docker compose restart tv-mcp`).
 
 ## Configuration
 
@@ -97,9 +115,10 @@ Environment variables:
 | `FORBIDDEN_PACKAGES` | settings, Play Store, installers | Comma-separated packages that can't be opened |
 | `LAMPA_PACKAGE` | `top.rootu.lampa` | Lampa's package |
 | `YOUTUBE_LINK_STYLE` | `https` | `https` or `scheme` |
-| `APP_SETTLE_TIMEOUT_S` | `1.0` | Wait for the screen to settle after a key, 0 to 5 |
+| `APP_SETTLE_TIMEOUT_S` | `2.8` | Wait for the screen to settle after a key, 0 to 5 |
 | `HOST` | `0.0.0.0` | Listen address |
 | `PORT` | `8000` | Listen port (the health check follows it) |
+| `PUBLIC_URL` | none | Address of `/mcp` for `tvmcp qr` |
 
 Lampa reaches the bridge through its plugin, on the TV's loopback only (`127.0.0.1:8765`, see the
 root README, "Lampa in the bridge").

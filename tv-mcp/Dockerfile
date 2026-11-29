@@ -8,8 +8,12 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY tvmcp ./tvmcp
 RUN uv sync --frozen --no-dev
+# Not root: uid 10001 owns /state, so a new named volume inherits that owner.
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin tvmcp \
+    && mkdir /state && chown tvmcp:tvmcp /state
 ENV STATE_DIR=/state
 VOLUME /state
+USER tvmcp
 EXPOSE 8000
 # The port the server listens on: PORT, blank or unset meaning 8000 (as in tvmcp/config.py).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

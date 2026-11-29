@@ -71,3 +71,8 @@ def unknown_action(action: str) -> str:
 
 def player_cannot(action: str) -> str:
     return f"плеер не умеет это действие: {action}"
+
+QR_NEED_TOKEN = "нужен MCP_TOKEN"
+QR_NEED_URL = "нужен адрес: --url или PUBLIC_URL"
+QR_BAD_URL = "адрес должен начинаться с https:// или http://"
+QR_WARNING = "В QR-коде токен доступа к ТВ: сканируйте его в Tolk, не системной камерой, и не пересылайте снимок."

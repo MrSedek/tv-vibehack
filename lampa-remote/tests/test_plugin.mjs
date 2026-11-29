@@ -303,6 +303,9 @@ async function rig(elements, { controller = 'content', player = false, focus } =
   // The server sees the first poll before the plugin has its answer; the notice (and the report
   // before it) come with that answer, so wait for them rather than let them land mid-test.
   await waitFor(() => Lampa.calls.some((c) => c[0] === 'Noty.show'), 'connected notice');
+  // That report carries the state from before the test; let the server have it first, or it can
+  // land after the test's own report and undo it.
+  await waitFor(async () => (await get('/now')).updated_ago !== null, 'first report');
   Lampa.calls.length = 0; // drop the connected notice
   ctx.get = get;
   ctx.cmd = (obj) => post('/cmd', obj);

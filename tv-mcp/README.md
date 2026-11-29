@@ -42,7 +42,7 @@ The server tells the AI three rules: a movie or series plays in Lampa (`lampa_pl
 YouTube (search, a link, play) goes to `youtube`, which opens in SmartTube beta; anything about VK Video
 or VK goes to `vk_video`. `youtube` and `vk_video` open their links in `YOUTUBE_APP` / `VK_APP` through
 the bridge's trampoline forms (`tvbridge://open?app=…&url=…` and `…&search=…`), which need bridge 1.5.
-When the bridge is not connected, or the variable is blank in a config built in code, the plain link
+When the bridge is not connected, or the variable is `none`/`off`, the plain link
 opens instead, in whatever app handles it. A blank environment variable counts as unset: the default applies.
 
 ## Development
@@ -131,8 +131,8 @@ Environment variables:
 | `FORBIDDEN_PACKAGES` | settings, Play Store, package installers, the app chooser (`android`) | Comma-separated packages that can't be opened |
 | `LAMPA_PACKAGE` | `top.rootu.lampa` | Lampa's package |
 | `YOUTUBE_LINK_STYLE` | `https` | `https` or `scheme` |
-| `YOUTUBE_APP` | `org.smarttube.beta` | Package `youtube` opens links in (through the bridge) |
-| `VK_APP` | `com.vk.tv` | Package `vk_video` opens links in (through the bridge) |
+| `YOUTUBE_APP` | `org.smarttube.beta` | Package `youtube` opens links in (through the bridge); `none` or `off` opens the plain link, e.g. before bridge 1.5 is deployed |
+| `VK_APP` | `com.vk.tv` | Package `vk_video` opens links in (through the bridge); `none` or `off` opens the plain link |
 | `VK_SEARCH` | `link` | `link`: search as `https://vk.com/video?q=…`; `search`: as the app's own search intent |
 | `APP_SETTLE_TIMEOUT_S` | `2.8` | Wait for the screen to settle after a key, 0 to 5 |
 | `HOST` | `0.0.0.0` | Listen address |

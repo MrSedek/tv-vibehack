@@ -89,3 +89,9 @@ def test_app_defaults_and_overrides():
     assert (c.youtube_app, c.vk_app, c.vk_search) == ("org.smarttube.beta", "com.vk.tv", "link")
     with pytest.raises(TvError, match="VK_SEARCH"):
         load_config({**BASE, "VK_SEARCH": "x"}, need_token=True)
+
+
+def test_app_none_or_off_means_plain_link():
+    for word in ("none", "OFF", " None "):
+        c = load_config({**BASE, "YOUTUBE_APP": word, "VK_APP": word}, need_token=True)
+        assert c.youtube_app == "" and c.vk_app == ""

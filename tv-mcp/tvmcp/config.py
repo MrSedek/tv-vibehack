@@ -52,6 +52,12 @@ def _get(env: Mapping[str, str], name: str, default: str) -> str:
     return value or default
 
 
+def _app(env: Mapping[str, str], name: str, default: str) -> str:
+    """A package name; `none` or `off` (any case) means no app: the link opens plain."""
+    value = (env.get(name) or "").strip()
+    return "" if value.lower() in ("none", "off") else _get(env, name, default)
+
+
 def _number(env: Mapping[str, str], name: str, default: str, cast):
     raw = _get(env, name, default)
     try:
@@ -92,8 +98,8 @@ def load_config(env: Mapping[str, str], *, need_token: bool) -> Config:
         forbidden_packages=packages,
         lampa_package=_get(env, "LAMPA_PACKAGE", LAMPA_PACKAGE),
         youtube_link_style=style,
-        youtube_app=_get(env, "YOUTUBE_APP", YOUTUBE_APP),
-        vk_app=_get(env, "VK_APP", VK_APP),
+        youtube_app=_app(env, "YOUTUBE_APP", YOUTUBE_APP),
+        vk_app=_app(env, "VK_APP", VK_APP),
         vk_search=vk_search,
         app_settle_timeout_s=settle,
         lampa_settle_s=LAMPA_SETTLE_S,

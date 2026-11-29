@@ -172,11 +172,12 @@
         }
     }
 
-    // Only when the page can tell: without document.hasFocus nothing changes.
+    // Only when the page can tell: without document.hasFocus nothing changes. A hidden page (Lampa in the
+    // background) has no focus either, and that is not settings; without visibilityState it counts as visible.
     function pageUnfocused() {
         try {
             return typeof document !== 'undefined' && !!document && typeof document.hasFocus === 'function'
-                && document.hasFocus() === false;
+                && document.hasFocus() === false && document.visibilityState !== 'hidden';
         } catch (e) {
             return false;
         }

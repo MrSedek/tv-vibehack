@@ -266,12 +266,12 @@ function fakeElement(text, rect = { top: 100, left: 100, width: 200, height: 50 
 
 // A plugin in a fake Lampa with a fake DOM, connected to its own server. `ctx.api` talks to that server.
 // `focus`: what document.hasFocus() returns; left out, the document has no hasFocus at all.
-async function rig(elements, { controller = 'content', player = false, focus } = {}) {
+async function rig(elements, { controller = 'content', player = false, focus, visibility } = {}) {
   const { proc, url } = await startServer();
   const plugin = await httpRequest('GET', url + '/plugin.js');
   const Lampa = fakeLampa();
   // calls come from the plugin's vm realm: copy them so deepEqual compares plain objects
-  const ctx = { Lampa, elements, controller, focus, get calls() { return JSON.parse(JSON.stringify(Lampa.calls)); } };
+  const ctx = { Lampa, elements, controller, focus, visibility, get calls() { return JSON.parse(JSON.stringify(Lampa.calls)); } };
   const rec = (name) => (...args) => Lampa.calls.push([name, ...args]);
   Lampa.Search = { open: rec('Search.open') };
   Lampa.Activity = { push: rec('Activity.push'), active: () => ({ component: 'main', title: 'Главная' }) };
@@ -287,6 +287,7 @@ async function rig(elements, { controller = 'content', player = false, focus } =
     createEvent: () => ({ initEvent(type) { this.type = type; } }),
   };
   if (focus !== undefined) document.hasFocus = () => ctx.focus;
+  if (visibility !== undefined) Object.defineProperty(document, 'visibilityState', { get: () => ctx.visibility });
   const unrefTimeout = (fn, ms) => {
     const t = setTimeout(fn, ms);
     t.unref();
@@ -473,6 +474,28 @@ test('a page without focus reports settings', async () => {
     assert.equal(res.screen.settings, true);
     r.focus = true;
     await waitFor(async () => (await r.get('/now')).settings === false, 'settings flag with focus back', 3000);
+  } finally {
+    r.stop();
+  }
+});
+
+// A backgrounded Lampa has no focus either; that is not settings.
+test('a hidden page without focus does not report settings', async () => {
+  const r = await rig([], { focus: false, visibility: 'hidden' });
+  try {
+    await new Promise((res) => setTimeout(res, 1500));
+    assert.notEqual((await r.get('/now')).settings, true);
+    r.visibility = 'visible';
+    await waitFor(async () => (await r.get('/now')).settings === true, 'settings flag once visible', 3000);
+  } finally {
+    r.stop();
+  }
+});
+
+test('a visible page without focus reports settings', async () => {
+  const r = await rig([], { focus: false, visibility: 'visible' });
+  try {
+    await waitFor(async () => (await r.get('/now')).settings === true, 'settings flag, visible and unfocused', 3000);
   } finally {
     r.stop();
   }

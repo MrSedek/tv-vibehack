@@ -654,27 +654,50 @@
         return items;
     }
 
-    // After the press Online Mod may ask for a voice or a quality first: take the first item. Lampa's own
-    // "start from …?" question is left alone, it goes on by itself. Stops once the player is up.
-    function takeMenus() {
+    function activeActivity() {
+        try {
+            return (Lampa.Activity && Lampa.Activity.active && Lampa.Activity.active()) || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // After the press Online Mod may ask for a voice or a quality first: take the first item. Only on the
+    // Online Mod screen `screen` where `pressed` was pressed, and only until the owner takes over: a key
+    // press, another screen, or the focus leaving the pressed item before any menu (Online Mod's
+    // "Балансер" header is a Select too, and so is the card's "Смотреть"). Lampa's own "start from …?"
+    // question is left alone, it goes on by itself. Stops once the player is up.
+    function takeMenus(pressed, screen) {
         var until = Date.now() + MENU_WAIT_MS;
         var taken = 0;
         var last = null;
+        var keyed = false;
+        var keys = typeof window.addEventListener === 'function';
+        function onKey() { keyed = true; }
+        function stop() {
+            if (keys) window.removeEventListener('keydown', onKey, true);
+        }
+        if (!(screen && screen.component === 'online_mod')) return;
+        if (keys) window.addEventListener('keydown', onKey, true);
         (function tick() {
-            if (state.active || taken >= MAX_MENUS || Date.now() >= until) return;
+            if (keyed || state.active || taken >= MAX_MENUS || Date.now() >= until || activeActivity() !== screen) return stop();
             try {
-                var menu = controllerName() === 'select' ? menuItems() : [];
-                if (menu.length && menu[0] !== last) {
-                    var title = document.querySelector && document.querySelector('.selectbox__title');
-                    var words = title ? itemText(title) : '';
-                    for (var i = 0; i < menu.length; i++) words += ' ' + itemText(menu[i]);
-                    if (TIMECODE_MENU.test(words)) return;
-                    last = menu[0];
-                    taken++;
-                    press(last);
+                if (controllerName() === 'select') {
+                    var menu = menuItems();
+                    if (menu.length && menu[0] !== last) {
+                        var title = document.querySelector && document.querySelector('.selectbox__title');
+                        var words = title ? itemText(title) : '';
+                        for (var i = 0; i < menu.length; i++) words += ' ' + itemText(menu[i]);
+                        if (TIMECODE_MENU.test(words)) return stop();
+                        last = menu[0];
+                        taken++;
+                        press(last);
+                    }
+                } else if (!taken && !pressed.classList.contains('focus')) {
+                    return stop();
                 }
             } catch (e) {
-                return;
+                return stop();
             }
             setTimeout(tick, WATCH_POLL_MS);
         })();
@@ -718,11 +741,15 @@
                 }
                 var timecode = storageField('player_timecode');
                 var resume = p.percent > 0 && p.percent < RESUME_BELOW_PERCENT && timecode !== 'again' && p.time > 0;
+                // the list is only counted while Online Mod's screen is active: this is the screen we pushed
+                var screen = activeActivity();
                 press(items[i]);
                 finish(true, null, { title: info.title, item: p.text.slice(0, MAX_ITEM_TEXT), resume_s: resume ? Math.round(p.time) : null, timecode: timecode });
-                takeMenus();
+                takeMenus(items[i], screen);
             }
             try {
+                // "включи X": what plays now stops, or the item would be pressed behind the running player
+                if (state.active) Lampa.Player.close();
                 Lampa.Activity.push(onlineModActivity(card));
                 deadline = Date.now() + WATCH_LIST_MS;
                 waitList(deadline, null, function (items, focused) {

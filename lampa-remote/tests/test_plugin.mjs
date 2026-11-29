@@ -255,7 +255,8 @@ function fakeElement(text, rect = { top: 100, left: 100, width: 200, height: 50 
   const el = {
     textContent: text,
     events: [],
-    classList: { contains: (name) => name === 'focus' && focused },
+    focused,
+    classList: { contains: (name) => name === 'focus' && el.focused },
     getBoundingClientRect: () => ({ ...rect, right: rect.left + rect.width, bottom: rect.top + rect.height }),
     querySelector: () => null,
     dispatchEvent(e) {
@@ -292,7 +293,11 @@ async function rig(elements, { controller = 'content', player = false, focus, vi
     move: rec('Controller.move'),
     enter: rec('Controller.enter'),
     back: rec('Controller.back'),
-    focus: (el) => Lampa.calls.push(['Controller.focus', elements.includes(el) ? elements.indexOf(el) : el.textContent]),
+    focus: (el) => {
+      Lampa.calls.push(['Controller.focus', elements.includes(el) ? elements.indexOf(el) : el.textContent]);
+      for (const other of [...ctx.elements, ...ctx.online, ...ctx.menu]) other.focused = false;
+      el.focused = true;
+    },
     enabled: () => ({ name: ctx.controller }),
   };
   const document = {
@@ -323,7 +328,17 @@ async function rig(elements, { controller = 'content', player = false, focus, vi
       super.send(body);
     }
   }
-  const sandbox = { Lampa, document, innerWidth: 1920, innerHeight: 1080, XMLHttpRequest: TapXHR, setTimeout: unrefTimeout, clearTimeout, console, appready: true };
+  // window listeners, so the test can press a key on the remote (ctx.keydown)
+  const listeners = [];
+  const sandbox = {
+    Lampa, document, innerWidth: 1920, innerHeight: 1080, XMLHttpRequest: TapXHR, setTimeout: unrefTimeout, clearTimeout, console, appready: true,
+    addEventListener: (type, fn) => listeners.push([type, fn]),
+    removeEventListener: (type, fn) => {
+      const i = listeners.findIndex((l) => l[0] === type && l[1] === fn);
+      if (i !== -1) listeners.splice(i, 1);
+    },
+  };
+  ctx.keydown = () => listeners.filter((l) => l[0] === 'keydown').forEach((l) => l[1]({ type: 'keydown', keyCode: 40 }));
   if (listMs) sandbox.lampa_remote_watch_list_ms = listMs;
   sandbox.window = sandbox;
   vm.createContext(sandbox);
@@ -758,19 +773,22 @@ const episode = (n, seen) => 'S1 / Серия ' + n + ' 360p ~ 1080p / Universal
 
 // A rig with Online Mod installed (or not): Api.full gives Lampa's full card, and each push of
 // Online Mod's activity shows the next of `lists` (a function of the rig making the items) a moment later.
+// Like Lampa, Activity.active() is the pushed object itself; r.activate(obj) moves to another screen.
 async function watchRig(card, lists, { onlineMod = true, ...opts } = {}) {
   const r = await rig([], { listMs: 3000, ...opts });
-  let active = 'full';
+  let current = { component: 'full', title: '' };
   let pushes = 0;
   r.Lampa.Component = { get: (name) => (onlineMod && name === 'online_mod' ? function OnlineMod() {} : undefined) };
   r.Lampa.Api = { full(params, onComplete) { r.Lampa.calls.push(['Api.full', params]); setTimeout(() => onComplete({ movie: card }), 10); } };
-  r.Lampa.Activity.active = () => ({ component: active, title: '' });
+  r.Lampa.Activity.active = () => current;
   r.Lampa.Activity.push = (a) => {
     r.Lampa.calls.push(['Activity.push', a]);
-    active = a.component;
+    current = a;
+    r.online = []; // a new screen: no list until Online Mod draws one
     const list = a.component === 'online_mod' ? lists[pushes++] : null;
     if (list) setTimeout(() => { r.online = list(r); }, 50);
   };
+  r.activate = (a) => { current = a; };
   return r;
 }
 
@@ -995,6 +1013,60 @@ test('play still resumes the player', async () => {
     assert.equal(res.ok, true, JSON.stringify(res));
     await waitFor(() => r.calls.some((c) => c[0] === 'play'), 'player to resume');
     assert.deepEqual(r.calls, [['play']]);
+  } finally {
+    r.stop();
+  }
+});
+
+// After the press only Online Mod's own menu on the screen that was pressed is answered; Online Mod's
+// "Балансер" header and the card's "Смотреть" are Lampa Selects too, opened by the owner.
+test('watch leaves alone the menus the owner opens', async () => {
+  const owner = {
+    'back on the card': (rr) => rr.activate({ component: 'full', title: 'Интерстеллар' }),
+    'focus moved to the header': (rr) => { rr.online[0].focused = false; },
+    'a key pressed': (rr) => rr.keydown(),
+  };
+  const later = (ms, fn) => setTimeout(fn, ms);
+  const menus = [];
+  const lists = Object.values(owner).map((act) => (rr) => [
+    onlineItem(voice('Дубляж'), { focused: true, onEnter: () => later(100, () => {
+      act(rr);
+      later(300, () => {
+        rr.controller = 'select';
+        rr.menu = [onlineItem('Торренты'), onlineItem('Онлайн online_mod 25.10.2026')];
+        menus.push(rr.menu);
+      });
+    }) }),
+  ]);
+  const r = await watchRig(MOVIE, lists);
+  try {
+    for (const what of Object.keys(owner)) {
+      r.controller = 'content';
+      r.menu = [];
+      const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+      assert.equal(res.ok, true, what + JSON.stringify(res));
+      await sleep(800);
+      assert.equal(menus.length, Object.keys(owner).indexOf(what) + 1, what + ': the menu opened');
+      assert.deepEqual(menus.at(-1).map((el) => el.events), [[], []], what);
+    }
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch closes the player first', async () => {
+  let items;
+  const r = await watchRig(MOVIE, [() => (items = [onlineItem(voice('Дубляж'), { focused: true })])], { player: true });
+  try {
+    r.Lampa.Player.close = () => {
+      r.Lampa.calls.push(['Player.close']);
+      r.Lampa.Player.listener.send('destroy', {});
+    };
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    const steps = r.calls.filter((c) => c[0] !== 'Controller.focus').map((c) => (c[0] === 'Activity.push' ? 'push ' + c[1].component : c[0]));
+    assert.deepEqual(steps, ['Api.full', 'Player.close', 'push online_mod']);
+    assert.deepEqual(items[0].events, ['hover:enter']);
   } finally {
     r.stop();
   }

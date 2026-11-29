@@ -14,6 +14,23 @@ TV (Lampa + plugin)  ──reports state, long-polls for commands──▶  serv
 The TV only makes outgoing requests, so nothing has to be opened on the TV. The server is one
 Python file with no dependencies; run it on anything that stays on: a NAS, a Raspberry Pi, a Mac.
 
+## On a stick with the bridge: no server needed
+
+The launcher's bridge app ([`launcher/bridge`](../launcher/bridge/), 1.4) speaks the same protocol
+on the stick itself, on the TV's loopback only (`127.0.0.1:8765`; nothing on the network reaches
+it). Add the plugin in Lampa as
+
+```
+http://127.0.0.1:8765/plugin.js
+```
+
+and remove a NAS plugin URL if you had one. The bridge serves the same `plugin.js` from this folder
+(it packs it at build time), shows what Lampa plays on the phone companion and the
+continue-watching shelf, and stands in for Lampa as a system media session while Lampa is in
+front, so Android's media panels see the title, episode and progress and their controls reach
+Lampa's player through the plugin. The phone page and the HTTP API below belong to this Python
+server; the bridge has no LAN port. See the root README, "Lampa in the bridge".
+
 ## Run the server
 
 **NAS or anything with Docker** (Synology Container Manager, Unraid, TrueNAS, Portainer...):
@@ -132,9 +149,6 @@ a long Back opens the menu of Lampa's Android shell over it (change Lampa's addr
 restore...); `nav` (except `back`) and `select` are then refused with
 `"settings"` so a remote cannot change settings by accident. `GET /now` carries the same
 `settings` flag, and `card.poster` is the card's poster URL (`null` when Lampa has none).
-
-On the owner's home setup the plugin talks to the bridge on the stick
-(`http://127.0.0.1:8765/plugin.js`); this Python server is for a TV without the bridge.
 
 No authentication: anyone on your Wi-Fi can use it. Don't forward the port to the internet.
 

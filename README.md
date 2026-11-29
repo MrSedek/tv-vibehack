@@ -39,7 +39,7 @@ step with screenshots from the TV. If you'd rather do it by hand, the pieces are
 | [`tools/b64push.py`](tools/b64push.py) | Uploads larger files (APKs) as base64 chunks with an md5 check. |
 | [`tools/disable.sh`](tools/disable.sh), [`tools/restore.sh`](tools/restore.sh) | Apply or undo a debloat list. |
 | [`examples/`](examples/) | Per-TV debloat lists. Add yours, see [CONTRIBUTING.md](CONTRIBUTING.md). |
-| [`lampa-remote/`](lampa-remote/) | See what Lampa plays and control it from a phone or over HTTP: a Lampa plugin plus a tiny server for a NAS or any always-on box. With the bridge installed the plugin talks to the bridge instead, see [Lampa in the bridge](#lampa-in-the-bridge). |
+| [`lampa-remote/`](lampa-remote/) | See what Lampa plays and control it from a phone or over HTTP: a Lampa plugin plus a tiny server for a NAS or any always-on box. With the bridge installed the plugin talks to the bridge on the stick instead and no server is needed, see [Lampa in the bridge](#lampa-in-the-bridge). |
 | [`tv-mcp/`](tv-mcp/) | MCP server that lets an AI assistant drive the TV: keys, apps, volume, continue watching, YouTube and Lampa. Docker image for a NAS. See [MCP server](#mcp-server). |
 
 ## The launcher
@@ -141,8 +141,9 @@ empty `jellyfin_url`. Any other player that doesn't report what it plays can't a
 
 [Lampa](https://github.com/yumata/lampa-source) publishes nothing to Android's media session, so the
 bridge learns about it from the plugin in [`lampa-remote/plugin.js`](lampa-remote/plugin.js). The
-bridge serves that plugin itself, on `127.0.0.1:8765` (the TV's loopback only; nothing on the
-network can reach it). In Lampa: Settings → Extensions → Add plugin →
+bridge (1.4) serves that plugin itself, on `127.0.0.1:8765` (the TV's loopback only; nothing on the
+network can reach it, and no server on a NAS is needed). In Lampa: Settings → Extensions → Add
+plugin →
 
 ```
 http://127.0.0.1:8765/plugin.js
@@ -153,7 +154,19 @@ episode and progress, pause, ±10 s and next/previous episode. It stays on the c
 shelf too: a finished series episode keeps the series, and selecting it opens the card in Lampa
 (when Lampa gave the card's TMDB id; otherwise it just opens Lampa).
 The bridge also answers Lampa commands over its TLS protocol (`lampa`, `lampa_state`; `ctl close`
-closes the player), which is what [tv-mcp](#mcp-server) uses.
+closes the player), which is what [tv-mcp](#mcp-server) uses. `lampa_state` says `settings` while
+Lampa's settings are open and while its page has no focus, as when a long Back opens the menu of
+Lampa's Android shell (change Lampa's address, backup and restore...); tv-mcp then keeps to Back and
+Home.
+
+The bridge stands in for Lampa as a system media session too (tagged `lampa-remote`), since Lampa
+has none: while Lampa's player is open, the plugin is connected and Lampa is in front, Android's
+media panels see what the phone sees (title, episode, poster, progress), and their play/pause,
+seek, ±10 s, next/previous episode and stop go to the plugin. The session is off whenever Lampa is
+not in front, so a paused Lampa in the background can't take Play/Pause from another app. The
+remote's media keys are left to Lampa, which gets them itself; the session drops them so that one
+press is one pause. Android labels the session with the bridge's name ("Home Bridge"), not Lampa's.
+Which apps show it (the Google TV app on a phone, Home Assistant) is not checked yet.
 
 The Python server in [`lampa-remote/`](lampa-remote/) stays as the reference and for TVs without
 the bridge; there the plugin URL points at the server instead.
@@ -287,7 +300,9 @@ and no progress bar. Its buttons go to HDrezka as media keys through the TV's Re
 Pause, Fast Forward and Rewind move it 10 s), not through the bridge: from a tap on the phone to
 HDrezka pausing took 0.14 s, and the card follows within 0.02 s of that (2026-10-19). Other players
 like it are listed as `key_players` in the bridge's
-[`config.xml`](launcher/bridge/src/main/res/values/config.xml).
+[`config.xml`](launcher/bridge/src/main/res/values/config.xml). Lampa has no media session either,
+but its plugin tells the bridge the title, episode and progress, so its card has them, see
+[Lampa in the bridge](#lampa-in-the-bridge).
 
 **Remote.** A touchpad (swipe for the arrows, tap for OK, long press for a long OK), Back, Home,
 volume, mute, power, and the phone's keyboard for the TV's text fields. A swipe or a button press

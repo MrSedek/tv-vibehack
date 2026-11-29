@@ -16,6 +16,8 @@
     var REPORT_EVERY_MS = 1000;
     var SCREEN_DELAY_MS = 400;   // let Lampa redraw before the screen is read
     var MAX_ITEMS = 50;
+    var MAX_FOUND = 10;
+    var FIND_TIMEOUT_MS = 4000;  // the server waits 5 s for any answer
     var MAX_TEXT = 80;
     var SETTINGS_EVERY_MS = 1000;
     // "S1 / Серия 2" (Online Mod), "2 сезон 5 серия", "Сезон 3, Серия 7", "S01E05"
@@ -255,21 +257,139 @@
         el.dispatchEvent(e);
     }
 
-    function answer(id, ok, error) {
+    function answer(id, ok, error, data) {
         setTimeout(function () {
             var result = { id: id, ok: ok, screen: readScreen() };
             if (error) result.error = error;
+            if (data !== undefined) result.data = data;
             request('POST', '/result', JSON.stringify(result), 5000, null);
         }, SCREEN_DELAY_MS);
+    }
+
+    // Section -> the Activity Lampa's own menu pushes for it (read from Lampa's source, to be checked on a TV).
+    function tr(key, fallback) {
+        try {
+            var t = Lampa.Lang && Lampa.Lang.translate && Lampa.Lang.translate(key);
+            if (t && t !== key) return String(t);
+        } catch (e) { /* use the fallback */ }
+        return fallback;
+    }
+
+    function sectionActivity(section) {
+        var favorite = { book: ['title_book', 'Закладки'], like: ['title_like', 'Понравилось'], wath: ['title_wath', 'Позже'] };
+        var types = { bookmarks: 'book', likes: 'like', later: 'wath' };
+        if (section === 'history') {
+            var h = Lampa.Favorite && typeof Lampa.Favorite.historyActivity === 'function' && Lampa.Favorite.historyActivity();
+            return h || { url: '', title: tr('title_history', 'История'), component: 'favorite', type: 'history' };
+        }
+        if (types[section]) {
+            var f = favorite[types[section]];
+            return { url: '', title: tr(f[0], f[1]), component: 'favorite', type: types[section] };
+        }
+        if (section === 'main') return { url: '', title: tr('menu_main', 'Главная'), component: 'main', source: 'tmdb' };
+        if (section === 'movies') return { url: 'movie', title: tr('menu_movies', 'Фильмы'), component: 'category', source: 'tmdb' };
+        if (section === 'series') return { url: 'tv', title: tr('menu_tv', 'Сериалы'), component: 'category', source: 'tmdb' };
+        return null;
+    }
+
+    function mediaType(item, groupType) {
+        if (item.media_type === 'movie' || item.media_type === 'tv') return item.media_type;
+        if (groupType === 'movie' || groupType === 'tv') return groupType;
+        return cardInfo(item).type;
+    }
+
+    // Candidates from whatever TMDB search answers with: a list of cards, {results}, or groups of those
+    // (Lampa's own search returns one group per kind). People and other kinds are dropped.
+    function collectCandidates(res) {
+        var out = [];
+        function add(item, groupType) {
+            if (!item || out.length >= MAX_FOUND || !item.id) return;
+            if (item.media_type && item.media_type !== 'movie' && item.media_type !== 'tv') return;
+            var info = cardInfo(item);
+            out.push({ id: info.id, type: mediaType(item, groupType), title: info.title, original_title: info.original_title, year: info.year });
+        }
+        function walk(node, groupType) {
+            if (!node) return;
+            if (node.length !== undefined && typeof node !== 'string') {
+                for (var i = 0; i < node.length; i++) {
+                    if (node[i] && node[i].results) walk(node[i], groupType);
+                    else add(node[i], groupType);
+                }
+            } else if (node.results) {
+                walk(node.results, node.type || node.card_type || groupType);
+            }
+        }
+        walk(res, null);
+        return out;
+    }
+
+    function getJson(url, done, fail) {
+        if (Lampa.Reguest) {
+            new Lampa.Reguest().silent(url, done, function (e) { fail(e); });
+            return;
+        }
+        var xhr = new XMLHttpRequest();
+        xhr.open('GET', url, true);
+        xhr.timeout = FIND_TIMEOUT_MS;
+        xhr.onload = function () {
+            if (xhr.status < 200 || xhr.status >= 300) return fail('TMDB ' + xhr.status);
+            try { done(JSON.parse(xhr.responseText)); } catch (e) { fail('bad TMDB answer'); }
+        };
+        xhr.onerror = xhr.ontimeout = function () { fail('TMDB unreachable'); };
+        xhr.send(null);
+    }
+
+    // Lampa's own TMDB search: the source's search, else the raw search/multi, else Api.search.
+    function tmdbSearch(query, done, fail) {
+        var api = Lampa.Api;
+        if (api && api.sources && api.sources.tmdb && typeof api.sources.tmdb.search === 'function') {
+            return api.sources.tmdb.search({ query: query }, done, fail);
+        }
+        if (Lampa.TMDB && typeof Lampa.TMDB.api === 'function') {
+            var url = Lampa.TMDB.api('search/multi?query=' + encodeURIComponent(query) + '&include_adult=false');
+            if (url.indexOf('api_key=') === -1 && typeof Lampa.TMDB.key === 'function') url += '&api_key=' + Lampa.TMDB.key();
+            return getJson(url, done, fail);
+        }
+        if (api && typeof api.search === 'function') return api.search({ query: query }, done, fail);
+        fail('no TMDB search in this Lampa');
+    }
+
+    function runFind(c) {
+        var finished = false;
+        function finish(ok, error, data) {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            if (c.id) answer(c.id, ok, error, data);
+        }
+        var timer = setTimeout(function () { finish(false, 'search timed out'); }, FIND_TIMEOUT_MS);
+        try {
+            tmdbSearch(c.query, function (res) {
+                var items;
+                try { items = collectCandidates(res); } catch (e) { return finish(false, String((e && e.message) || e)); }
+                finish(true, null, { items: items });
+            }, function (e) {
+                finish(false, String((e && e.message) || e || 'search failed'));
+            });
+        } catch (e) {
+            finish(false, String((e && e.message) || e));
+        }
     }
 
     function runUi(c) {
         var error = null;
         try {
-            if (settingsOpen() && (c.cmd === 'select' || (c.cmd === 'nav' && c.dir !== 'back'))) {
+            if (settingsOpen() && (c.cmd === 'select' || c.cmd === 'find' || c.cmd === 'open' || (c.cmd === 'nav' && c.dir !== 'back'))) {
                 error = 'settings'; // moving around in the settings could change them
+            } else if (c.cmd === 'find') {
+                return runFind(c);
             } else {
                 switch (c.cmd) {
+                    case 'open':
+                        var activity = sectionActivity(c.section);
+                        if (activity) Lampa.Activity.push(activity);
+                        else error = 'bad section';
+                        break;
                     case 'search': Lampa.Search.open({ input: c.query }); break;
                     case 'open_card':
                         Lampa.Activity.push({
@@ -295,7 +415,7 @@
         if (c.id) answer(c.id, !error, error);
     }
 
-    var UI_COMMANDS = { search: 1, open_card: 1, nav: 1, select: 1, screen: 1 };
+    var UI_COMMANDS = { search: 1, open_card: 1, nav: 1, select: 1, screen: 1, find: 1, open: 1 };
 
     function exec(c) {
         if (c && UI_COMMANDS[c.cmd] === 1) return runUi(c);

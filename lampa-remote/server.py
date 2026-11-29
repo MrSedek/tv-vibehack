@@ -14,8 +14,9 @@ API:
     GET  /now     what is playing, JSON (see README.md)
     POST /cmd     {"cmd": "pause"}, {"cmd": "seek", "value": 1234}, {"cmd": "rewind", "value": -30} ...
                   query-string form works too: POST /cmd?cmd=rewind&value=30
-                  search / open_card / nav / select / screen drive Lampa's UI and wait for the
-                  plugin's answer: 200 {"ok", "error"?, "screen"?}, 409 plugin not connected,
+                  search / open_card / nav / select / screen / find / watch / open drive Lampa's UI
+                  and wait for the plugin's answer (watch up to 30 s, the rest 5 s):
+                  200 {"ok", "error"?, "screen"?, "data"?}, 409 plugin not connected,
                   504 plugin did not answer
     GET  /screen  what Lampa shows now (same as POST /cmd {"cmd": "screen"})
     GET  /        remote control page for a phone
@@ -43,6 +44,7 @@ MAX_POLL_S = 30.0
 CONNECTED_GRACE_S = 10.0  # TV counts as connected this long after its last poll ended
 MAX_BODY = 64 * 1024
 UI_WAIT_S = 5.0  # how long a UI command waits for the plugin's answer
+WATCH_WAIT_S = 30.0  # watch finds the title, opens it and starts the player: it takes longer
 
 # command -> what "value" must be: None (no value), "seconds" (>= 0), "delta" (non-zero)
 COMMANDS = {
@@ -56,7 +58,8 @@ COMMANDS = {
     "close": None,
 }
 # commands the plugin carries out in Lampa's UI and answers with POST /result
-UI_COMMANDS = {"search", "open_card", "nav", "select", "screen"}
+UI_COMMANDS = {"search", "open_card", "nav", "select", "screen", "find", "watch", "open"}
+SECTIONS = ("history", "bookmarks", "likes", "later", "main", "movies", "series")
 CARD_TYPES = ("movie", "tv")
 NAV_DIRS = ("up", "down", "left", "right", "enter", "back")
 MAX_TEXT = 200
@@ -158,7 +161,14 @@ def parse_ui_command(data):
     if cmd == "search":
         query, error = _text(data, "query")
         return ({"cmd": cmd, "query": query}, None) if not error else (None, error)
-    if cmd == "open_card":
+    if cmd == "find":
+        query, error = _text(data, "query")
+        return ({"cmd": cmd, "query": query}, None) if not error else (None, error)
+    if cmd == "open":
+        if data.get("section") not in SECTIONS:
+            return None, "section must be one of: %s" % ", ".join(SECTIONS)
+        return {"cmd": cmd, "section": data["section"]}, None
+    if cmd in ("open_card", "watch"):
         cid, error = _int(data, "id", 1, 10**9)
         if error:
             return None, error
@@ -262,13 +272,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self.hub.now()["tv_connected"]:
             self._send(409, {"ok": False, "error": "plugin not connected"})
             return
-        if command["cmd"] == "open_card":
+        if command["cmd"] in ("open_card", "watch"):
             # `id` on the wire to the plugin is the answer id, so the TMDB id travels as `card`
-            command = {"cmd": "open_card", "card": command["id"], "type": command["type"]}
+            command = {"cmd": command["cmd"], "card": command["id"], "type": command["type"]}
         command = dict(command, id=uuid.uuid4().hex[:12])
         self.hub.push(command)
         print("command: %s" % json.dumps(command, ensure_ascii=False), flush=True)
-        result = self.hub.wait_result(command["id"], UI_WAIT_S)
+        result = self.hub.wait_result(command["id"], WATCH_WAIT_S if command["cmd"] == "watch" else UI_WAIT_S)
         if result is None:
             self.hub.drop(command["id"])
             self._send(504, {"ok": False, "error": "plugin did not answer"})

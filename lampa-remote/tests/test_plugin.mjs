@@ -375,6 +375,141 @@ test('open_card pushes a TMDB card', async () => {
   }
 });
 
+function tmdbResults(n) {
+  const out = [{ id: 603, media_type: 'movie', title: 'Матрица', original_title: 'The Matrix', release_date: '1999-03-30' },
+    { id: 1396, media_type: 'tv', name: 'Во все тяжкие', original_name: 'Breaking Bad', first_air_date: '2008-01-20' },
+    { id: 287, media_type: 'person', name: 'Somebody' }];
+  for (let i = 0; i < n; i++) out.push({ id: 1000 + i, media_type: 'movie', title: 'M' + i, original_title: 'M' + i, release_date: '' });
+  return out;
+}
+
+test('find returns candidates', async () => {
+  const r = await rig([]);
+  try {
+    const queries = [];
+    r.Lampa.Api = { sources: { tmdb: { search(params, onComplete) { queries.push(params); onComplete({ results: tmdbResults(20) }); } } } };
+    const res = await r.cmd({ cmd: 'find', query: 'Матрица' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(queries[0].query, 'Матрица');
+    assert.equal(res.data.items.length, 10);
+    assert.deepEqual(res.data.items[0], { id: 603, type: 'movie', title: 'Матрица', original_title: 'The Matrix', year: 1999 });
+    assert.deepEqual(res.data.items[1], { id: 1396, type: 'tv', title: 'Во все тяжкие', original_title: 'Breaking Bad', year: 2008 });
+    assert.equal(res.data.items[2].id, 1000, 'people are skipped');
+    assert.equal(res.data.items[2].year, null);
+    assert.ok(res.screen);
+  } finally {
+    r.stop();
+  }
+});
+
+test('find falls back to TMDB.api, then Api.search', async () => {
+  let r = await rig([]);
+  try {
+    let url = null;
+    r.Lampa.TMDB = { api: (u) => 'https://tmdb.test/3/' + u };
+    r.Lampa.Reguest = function () {
+      this.silent = (u, onComplete) => { url = u; onComplete({ results: tmdbResults(0) }); };
+    };
+    const res = await r.cmd({ cmd: 'find', query: 'a b&c' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.match(url, /^https:\/\/tmdb\.test\/3\/search\/multi\?/);
+    assert.match(url, /query=a%20b%26c/);
+    assert.deepEqual(res.data.items.map((i) => i.id), [603, 1396]);
+  } finally {
+    r.stop();
+  }
+  r = await rig([]);
+  try {
+    r.Lampa.Api = { search(params, onComplete) { onComplete([{ title: 'Фильмы', results: [{ id: 1, title: 'F', release_date: '2001-01-01' }] }, { title: 'Сериалы', results: [{ id: 2, name: 'S', first_air_date: '2002-02-02' }] }]); } };
+    const res = await r.cmd({ cmd: 'find', query: 'x' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(res.data.items.map((i) => [i.id, i.type, i.year]), [[1, 'movie', 2001], [2, 'tv', 2002]]);
+  } finally {
+    r.stop();
+  }
+});
+
+test('find with nothing found answers ok with no items', async () => {
+  const r = await rig([]);
+  try {
+    r.Lampa.Api = { sources: { tmdb: { search(params, onComplete) { onComplete({ results: [] }); } } } };
+    let res = await r.cmd({ cmd: 'find', query: 'zzz' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(res.data, { items: [] });
+    r.Lampa.Api = { sources: { tmdb: { search(params, onComplete, onError) { onError('boom'); } } } };
+    res = await r.cmd({ cmd: 'find', query: 'zzz' });
+    assert.equal(res.ok, false);
+    assert.equal(res.error, 'boom');
+  } finally {
+    r.stop();
+  }
+});
+
+test('open history uses historyActivity', async () => {
+  const r = await rig([]);
+  try {
+    const activity = { url: '', title: 'История', component: 'favorite', type: 'history', page: 1 };
+    r.Lampa.Favorite = { historyActivity() { r.Lampa.calls.push(['historyActivity']); return activity; } };
+    const res = await r.cmd({ cmd: 'open', section: 'history' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(r.calls, [['historyActivity'], ['Activity.push', activity]]);
+  } finally {
+    r.stop();
+  }
+});
+
+test('open pushes the sections Lampa\'s menu opens', async () => {
+  const r = await rig([]);
+  try {
+    const want = {
+      history: { url: '', title: 'История', component: 'favorite', type: 'history' },
+      bookmarks: { url: '', title: 'Закладки', component: 'favorite', type: 'book' },
+      likes: { url: '', title: 'Понравилось', component: 'favorite', type: 'like' },
+      later: { url: '', title: 'Позже', component: 'favorite', type: 'wath' },
+      main: { url: '', title: 'Главная', component: 'main', source: 'tmdb' },
+      movies: { url: 'movie', title: 'Фильмы', component: 'category', source: 'tmdb' },
+      series: { url: 'tv', title: 'Сериалы', component: 'category', source: 'tmdb' },
+    };
+    for (const section of Object.keys(want)) {
+      r.Lampa.calls.length = 0;
+      const res = await r.cmd({ cmd: 'open', section });
+      assert.equal(res.ok, true, section + JSON.stringify(res));
+      assert.deepEqual(r.calls, [['Activity.push', want[section]]], section);
+    }
+  } finally {
+    r.stop();
+  }
+});
+
+test('open bookmarks pushes favorite book', async () => {
+  const r = await rig([]);
+  try {
+    const res = await r.cmd({ cmd: 'open', section: 'bookmarks' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(r.calls[0][0], 'Activity.push');
+    assert.equal(r.calls[0][1].component, 'favorite');
+    assert.equal(r.calls[0][1].type, 'book');
+  } finally {
+    r.stop();
+  }
+});
+
+test('find and open are refused while settings are open', async () => {
+  const r = await rig([], { controller: 'settings' });
+  try {
+    r.Lampa.Api = { sources: { tmdb: { search(params, onComplete) { r.Lampa.calls.push(['search']); onComplete({ results: [] }); } } } };
+    for (const body of [{ cmd: 'find', query: 'x' }, { cmd: 'open', section: 'history' }]) {
+      const res = await r.cmd(body);
+      assert.equal(res.ok, false);
+      assert.equal(res.error, 'settings');
+      assert.equal(res.screen.settings, true);
+    }
+    assert.deepEqual(r.calls, []);
+  } finally {
+    r.stop();
+  }
+});
+
 test('nav moves, enters and goes back', async () => {
   const r = await rig([]);
   try {

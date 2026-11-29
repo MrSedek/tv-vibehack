@@ -1,8 +1,5 @@
 // End-to-end test: the real server.py plus plugin.js running in a fake Lampa.
 // Run: node --test lampa-remote/tests/test_plugin.mjs
-// LAMPA_REMOTE_URL=http://127.0.0.1:8765 points the tests that share one server at a server that is
-// already up instead (the TV bridge's Java server speaks the same protocol); the UI command tests
-// always start a server.py of their own.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -118,10 +115,6 @@ function fakeLampa() {
 }
 
 before(async () => {
-  if (process.env.LAMPA_REMOTE_URL) {
-    base = process.env.LAMPA_REMOTE_URL.replace(/\/$/, '');
-    return;
-  }
   server = spawn('python3', ['-I', SERVER, '--host', '127.0.0.1', '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
   base = await new Promise((resolve, reject) => {
     let out = '';

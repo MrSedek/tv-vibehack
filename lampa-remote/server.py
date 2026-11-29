@@ -28,6 +28,7 @@ Used by the plugin:
 import argparse
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -208,6 +209,9 @@ def read_static(name):
         return f.read()
 
 
+HOST_RE = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](:\d{1,5})?$")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "lampa-remote/1"
     hub = None  # set in make_server
@@ -241,8 +245,9 @@ class Handler(BaseHTTPRequestHandler):
         return json.loads(raw.decode("utf-8"))
 
     def _base_url(self):
-        host = self.headers.get("Host")
-        if not host:
+        # The Host header goes into a JS string literal, so only plain host[:port] is taken.
+        host = self.headers.get("Host") or ""
+        if not HOST_RE.match(host):
             addr, port = self.server.server_address[:2]
             host = "%s:%d" % (addr, port)
         return "http://" + host

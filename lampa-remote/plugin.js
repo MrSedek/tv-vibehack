@@ -20,6 +20,21 @@
     var FIND_TIMEOUT_MS = 4000;  // the server waits 5 s for any answer
     var MAX_TEXT = 80;
     var SETTINGS_EVERY_MS = 1000;
+    // watch: Online Mod listed sources in 2.1 s on the stick; a similar-titles list and the list after it
+    // share this wait. The server waits 30 s for watch's answer.
+    var WATCH_LIST_MS = 20000;
+    var NEXT_AT_PERCENT = 90;    // an episode watched this far is finished: play the next one
+    var RESUME_BELOW_PERCENT = 90; // Lampa's player picks up a saved position only below this
+    var CARD_TIMEOUT_MS = 4000;  // fetching the full card; open_card answers within the server's 5 s
+    var WATCH_POLL_MS = 200;
+    var FOCUS_WAIT_MS = 1000;    // Online Mod focuses an item right after it draws the list
+    var MENU_WAIT_MS = 10000;    // after pressing, a voice or quality menu may still pop up this long
+    var MAX_MENUS = 2;
+    var MAX_ITEM_TEXT = 200;
+    // Lampa's own question "Начать с 17:30?" / "Начать сначала" (player_timecode 'ask'): never answered here.
+    var TIMECODE_MENU = /начать|сначала|продолж|start|beginning|resum|continu/i;
+    // Tests shorten the list wait; nothing in Lampa sets this.
+    if (window.lampa_remote_watch_list_ms > 0) WATCH_LIST_MS = window.lampa_remote_watch_list_ms;
     // "S1 / Серия 2" (Online Mod), "2 сезон 5 серия", "Сезон 3, Серия 7", "S01E05"
     var SEASON_PATTERNS = [/\bS(\d+)/i, /(\d+)\s*сезон/i, /сезон\s*(\d+)/i];
     var EPISODE_PATTERNS = [/S\d+\s*E(\d+)/i, /серия\s*(\d+)/i, /(\d+)\s*серия/i, /\bE(\d+)/i, /episode\s*(\d+)/i];
@@ -390,13 +405,352 @@
         }
     }
 
+    function errorText(e, fallback) {
+        return String((e && e.message) || e || fallback || 'failed');
+    }
+
+    function storageField(name) {
+        try {
+            var v = Lampa.Storage && typeof Lampa.Storage.field === 'function' ? Lampa.Storage.field(name) : null;
+            return v === undefined || v === '' ? null : v;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function controllerName() {
+        try {
+            var c = Lampa.Controller && Lampa.Controller.enabled && Lampa.Controller.enabled();
+            return (c && c.name) || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // Lampa's full card, as its card screen gets it: Online Mod keys saved positions by its fields, so
+    // this one keeps "pick up where it stopped" working.
+    function lampaFullCard(id, type, done, fail) {
+        var api = Lampa.Api;
+        var params = { id: id, method: type, source: 'tmdb', card: { id: id, source: 'tmdb' } };
+        var got = function (data) { done(data && data.movie); };
+        if (api && typeof api.full === 'function') return api.full(params, got, fail);
+        var tmdb = api && api.sources && api.sources.tmdb;
+        if (tmdb && typeof tmdb.full === 'function') return tmdb.full(params, got, fail);
+        fail('no Api.full in this Lampa');
+    }
+
+    // The bare TMDB record through Lampa's own TMDB access (its key and proxy), in Lampa's language.
+    function tmdbCard(id, type, done, fail) {
+        if (!(Lampa.TMDB && typeof Lampa.TMDB.api === 'function')) return fail('no TMDB access in this Lampa');
+        var url = Lampa.TMDB.api(type + '/' + id + '?language=' + encodeURIComponent(storageField('tmdb_lang') || 'ru'));
+        if (url.indexOf('api_key=') === -1 && typeof Lampa.TMDB.key === 'function') url += '&api_key=' + Lampa.TMDB.key();
+        getJson(url, function (json) {
+            if (json && json.id && !json.source) json.source = 'tmdb';
+            done(json);
+        }, fail);
+    }
+
+    // The full card in at most CARD_TIMEOUT_MS: Lampa's, else the TMDB record. An attempt that has not
+    // answered in its share of the time is passed over, but a card it brings later still counts.
+    function fullCard(id, type, done, fail) {
+        var attempts = [lampaFullCard, tmdbCard];
+        var finished = false;
+        var current = -1;
+        var lastError = 'no card ' + id;
+        var stepTimer = null;
+        var timer = setTimeout(function () { end(null, 'card timed out'); }, CARD_TIMEOUT_MS);
+        function end(card, error) {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            clearTimeout(stepTimer);
+            if (card) done(card);
+            else fail(error);
+        }
+        function next(from, error) {
+            if (finished || from !== current) return;
+            if (error) lastError = error;
+            clearTimeout(stepTimer);
+            var i = ++current;
+            if (i >= attempts.length) return end(null, lastError);
+            stepTimer = setTimeout(function () { next(i, 'card timed out'); }, CARD_TIMEOUT_MS / attempts.length);
+            try {
+                attempts[i](id, type, function (card) {
+                    if (card && card.id) end(card);
+                    else next(i, 'no card ' + id);
+                }, function (e) {
+                    next(i, errorText(e));
+                });
+            } catch (e) {
+                next(i, errorText(e));
+            }
+        }
+        next(-1, null);
+    }
+
+    // Lampa's card screen hangs on a spinner with a bare {id, source} card (seen on the stick): push the
+    // whole card, as Lampa's own lists do.
+    function openCard(c) {
+        fullCard(c.card, c.type, function (card) {
+            var error = null;
+            try {
+                Lampa.Activity.push({ url: '', component: 'full', id: card.id, method: c.type, card: card, source: 'tmdb' });
+            } catch (e) {
+                error = errorText(e);
+            }
+            if (c.id) answer(c.id, !error, error);
+        }, function (error) {
+            if (c.id) answer(c.id, false, error);
+        });
+    }
+
+    function hasOnlineMod() {
+        try {
+            return !!(Lampa.Component && typeof Lampa.Component.get === 'function' && Lampa.Component.get('online_mod'));
+        } catch (e) {
+            return false;
+        }
+    }
+
+    // The activity Online Mod's own button pushes (online_mod 25.10.2026).
+    function onlineModActivity(card) {
+        return {
+            url: '', title: tr('online_mod_title_full', 'Онлайн Мод'), component: 'online_mod',
+            search: card.title, search_one: card.title, search_two: card.original_title, movie: card, page: 1
+        };
+    }
+
+    function itemText(el) {
+        return String(el.textContent || '').replace(/\s+/g, ' ').replace(/^ | $/g, '');
+    }
+
+    // Online Mod's list (episodes, voices or similar titles) on its own screen: `.selector.online`, which
+    // leaves out its header (search, balancer, filter) and lists on screens behind it.
+    function onlineItems() {
+        var root = document;
+        try {
+            var a = Lampa.Activity && Lampa.Activity.active && Lampa.Activity.active();
+            if (a && a.component !== 'online_mod') return [];
+            var r = a && a.activity && a.activity.render && a.activity.render();
+            if (r && (r[0] || r).querySelectorAll) root = r[0] || r;
+        } catch (e) { /* the whole document then */ }
+        var nodes = root.querySelectorAll('.selector.online');
+        var items = [];
+        for (var i = 0; i < nodes.length; i++) {
+            var rect = nodes[i].getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) items.push(nodes[i]);
+        }
+        return items;
+    }
+
+    function focusedIndex(items) {
+        for (var i = 0; i < items.length; i++) if (items[i].classList.contains('focus')) return i;
+        return -1;
+    }
+
+    // Online Mod's own choice, should its focus not show: a series' last watched item, else the first.
+    function onlineModChoice(items, isTv) {
+        if (isTv) {
+            for (var i = items.length - 1; i >= 0; i--) {
+                if (items[i].querySelector && items[i].querySelector('.torrent-item__viewed')) return i;
+            }
+        }
+        return 0;
+    }
+
+    // Waits for Online Mod's list until `deadline`, then done(items, focused index), or done(null).
+    // `stale`: an item pressed before; the list is new once that item is gone.
+    function waitList(deadline, stale, done) {
+        var seenAt = null;
+        (function tick() {
+            var items = [];
+            try { items = onlineItems(); } catch (e) { /* not there yet */ }
+            if (stale && items.indexOf(stale) !== -1) items = [];
+            var focused = focusedIndex(items);
+            if (items.length) {
+                if (seenAt === null) seenAt = Date.now();
+                if (focused >= 0 || Date.now() - seenAt >= FOCUS_WAIT_MS) return done(items, focused);
+            }
+            if (Date.now() >= deadline) return items.length ? done(items, focused) : done(null, -1);
+            setTimeout(tick, WATCH_POLL_MS);
+        })();
+    }
+
+    // Episodes and voices carry Lampa's timeline text, "… / Просмотрено - 17 м. из 43 м. / 41%";
+    // Online Mod's similar titles ("Интерстеллар 2014 / Interstellar") carry none.
+    function hasProgress(text) {
+        return /просмотрено\s*-/i.test(text) || /\/\s*\d{1,3}\s*%$/.test(text);
+    }
+
+    function isSimilars(items) {
+        for (var i = 0; i < items.length; i++) if (hasProgress(itemText(items[i]))) return false;
+        return true;
+    }
+
+    function normTitle(s) {
+        return String(s || '').toLowerCase().replace(/ё/g, 'е')
+            .replace(/[\u2000-\u206f\u2e00-\u2e7f\u3000-\u303f]|[^\s\w\u00c0-\uffff]|_/g, ' ')
+            .replace(/\s+/g, ' ').replace(/^ | $/g, '');
+    }
+
+    // "Title Year / Original": the same year, and the title or the original title of the card.
+    function similarMatches(text, info) {
+        var parts = text.split(' / ');
+        var m = /^(.*\S)\s+\(?(\d{4})\)?$/.exec(parts[0]);
+        if (!m || !info.year || parseInt(m[2], 10) !== info.year) return false;
+        var names = [normTitle(info.title), normTitle(info.original_title)];
+        var theirs = [normTitle(m[1])];
+        for (var i = 1; i < parts.length; i++) theirs.push(normTitle(parts[i]));
+        for (var a = 0; a < theirs.length; a++) {
+            for (var b = 0; b < names.length; b++) if (theirs[a] && theirs[a] === names[b]) return true;
+        }
+        return false;
+    }
+
+    // "Просмотрено - 2 ч. 49 м. из …" -> seconds
+    function seenSeconds(text) {
+        var m = /просмотрено\s*-\s*(.*?)\s+из\s/i.exec(text);
+        if (!m) return null;
+        var units = { 'ч': 3600, 'м': 60, 'с': 1 };
+        var re = /(\d+)\s*([чмс])/gi;
+        var total = 0, u;
+        while ((u = re.exec(m[1]))) total += parseInt(u[1], 10) * units[u[2].toLowerCase()];
+        return total || null;
+    }
+
+    // Lampa's saved position for an item, keyed as Online Mod keys it.
+    function timelineOf(card, isTv, text) {
+        try {
+            if (!(Lampa.Timeline && typeof Lampa.Timeline.view === 'function' && Lampa.Utils && typeof Lampa.Utils.hash === 'function')) return null;
+            var season = isTv ? firstNumber(text, SEASON_PATTERNS) : null;
+            var episode = isTv ? firstNumber(text, EPISODE_PATTERNS) : null;
+            if (isTv && !(season && episode)) return null;
+            return Lampa.Timeline.view(Lampa.Utils.hash(season
+                ? [season, season > 10 ? ':' : '', episode, card.original_title].join('')
+                : card.original_title)) || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // How far an item was watched: the percent Online Mod prints in the item (what the owner sees), else
+    // Lampa's timeline; the position from the timeline (to the second), else from the printed text.
+    function progressOf(el, card, isTv) {
+        var text = itemText(el);
+        var line = timelineOf(card, isTv, text);
+        var m = /\/\s*(\d{1,3})\s*%$/.exec(text);
+        var percent = m ? parseInt(m[1], 10) : (line ? num(line.percent) : 0);
+        var time = line && num(line.time) > 0 ? num(line.time) : seenSeconds(text);
+        return { text: text, percent: percent, time: time };
+    }
+
+    function menuItems() {
+        var nodes = document.querySelectorAll('.selectbox-item');
+        var items = [];
+        for (var i = 0; i < nodes.length; i++) {
+            var r = nodes[i].getBoundingClientRect();
+            if (r.width > 0 && r.height > 0) items.push(nodes[i]);
+        }
+        return items;
+    }
+
+    // After the press Online Mod may ask for a voice or a quality first: take the first item. Lampa's own
+    // "start from …?" question is left alone, it goes on by itself. Stops once the player is up.
+    function takeMenus() {
+        var until = Date.now() + MENU_WAIT_MS;
+        var taken = 0;
+        var last = null;
+        (function tick() {
+            if (state.active || taken >= MAX_MENUS || Date.now() >= until) return;
+            try {
+                var menu = controllerName() === 'select' ? menuItems() : [];
+                if (menu.length && menu[0] !== last) {
+                    var title = document.querySelector && document.querySelector('.selectbox__title');
+                    var words = title ? itemText(title) : '';
+                    for (var i = 0; i < menu.length; i++) words += ' ' + itemText(menu[i]);
+                    if (TIMECODE_MENU.test(words)) return;
+                    last = menu[0];
+                    taken++;
+                    press(last);
+                }
+            } catch (e) {
+                return;
+            }
+            setTimeout(tick, WATCH_POLL_MS);
+        })();
+    }
+
+    // Plays a title through Online Mod: its activity with the full card, then the item it focused (for a
+    // series the next one when that is finished); Lampa's player picks up the saved position itself.
+    // Without an answer id (the bridge's shelf) errors reach nobody: without Online Mod the card opens.
+    function runWatch(c) {
+        var finished = false;
+        function finish(ok, error, data) {
+            if (finished) return;
+            finished = true;
+            if (c.id) answer(c.id, ok, error, data);
+        }
+        if (!hasOnlineMod()) {
+            if (c.id) return finish(false, 'no_online_mod');
+            return openCard(c);
+        }
+        var isTv = c.type === 'tv';
+        fullCard(c.card, c.type, function (card) {
+            var info = cardInfo(card);
+            var deadline;
+            function onList(items, focused, afterSimilar) {
+                if (!items) return finish(false, 'no_sources');
+                if (settingsOpen()) return finish(false, 'settings');
+                var i;
+                if (isSimilars(items)) {
+                    // exactly one must be this card; never the first one blindly
+                    var matches = [];
+                    for (i = 0; i < items.length; i++) if (similarMatches(itemText(items[i]), info)) matches.push(items[i]);
+                    if (afterSimilar || matches.length !== 1) return finish(false, 'ambiguous_source');
+                    press(matches[0]);
+                    return waitList(deadline, matches[0], function (more, f) { onList(more, f, true); });
+                }
+                i = focused >= 0 ? focused : onlineModChoice(items, isTv);
+                var p = progressOf(items[i], card, isTv);
+                if (isTv && p.percent >= NEXT_AT_PERCENT) {
+                    if (++i >= items.length) return finish(false, 'season_done');
+                    p = progressOf(items[i], card, isTv);
+                }
+                var timecode = storageField('player_timecode');
+                var resume = p.percent > 0 && p.percent < RESUME_BELOW_PERCENT && timecode !== 'again' && p.time > 0;
+                press(items[i]);
+                finish(true, null, { title: info.title, item: p.text.slice(0, MAX_ITEM_TEXT), resume_s: resume ? Math.round(p.time) : null, timecode: timecode });
+                takeMenus();
+            }
+            try {
+                Lampa.Activity.push(onlineModActivity(card));
+                deadline = Date.now() + WATCH_LIST_MS;
+                waitList(deadline, null, function (items, focused) {
+                    try {
+                        onList(items, focused, false);
+                    } catch (e) {
+                        finish(false, errorText(e));
+                    }
+                });
+            } catch (e) {
+                finish(false, errorText(e));
+            }
+        }, function (error) {
+            finish(false, error);
+        });
+    }
+
     function runUi(c) {
         var error = null;
         try {
-            if (settingsOpen() && (c.cmd === 'select' || c.cmd === 'find' || c.cmd === 'open' || (c.cmd === 'nav' && c.dir !== 'back'))) {
+            if (settingsOpen() && (c.cmd === 'select' || c.cmd === 'find' || c.cmd === 'open' || c.cmd === 'watch' || (c.cmd === 'nav' && c.dir !== 'back'))) {
                 error = 'settings'; // moving around in the settings could change them
             } else if (c.cmd === 'find') {
                 return runFind(c);
+            } else if (c.cmd === 'watch') {
+                return runWatch(c);
+            } else if (c.cmd === 'open_card') {
+                return openCard(c);
             } else {
                 switch (c.cmd) {
                     case 'open':
@@ -405,12 +759,6 @@
                         else error = 'bad section';
                         break;
                     case 'search': Lampa.Search.open({ input: c.query }); break;
-                    case 'open_card':
-                        Lampa.Activity.push({
-                            url: '', component: 'full', id: c.card, method: c.type, source: 'tmdb',
-                            card: { id: c.card, source: 'tmdb' }
-                        });
-                        break;
                     case 'nav':
                         if (c.dir === 'enter') Lampa.Controller.enter();
                         else if (c.dir === 'back') Lampa.Controller.back();
@@ -429,7 +777,7 @@
         if (c.id) answer(c.id, !error, error);
     }
 
-    var UI_COMMANDS = { search: 1, open_card: 1, nav: 1, select: 1, screen: 1, find: 1, open: 1 };
+    var UI_COMMANDS = { search: 1, open_card: 1, nav: 1, select: 1, screen: 1, find: 1, open: 1, watch: 1 };
 
     function exec(c) {
         if (c && UI_COMMANDS[c.cmd] === 1) return runUi(c);

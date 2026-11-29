@@ -257,21 +257,34 @@ function fakeElement(text, rect = { top: 100, left: 100, width: 200, height: 50 
     events: [],
     classList: { contains: (name) => name === 'focus' && focused },
     getBoundingClientRect: () => ({ ...rect, right: rect.left + rect.width, bottom: rect.top + rect.height }),
+    querySelector: () => null,
     dispatchEvent(e) {
       el.events.push(e.type);
+      if (e.type === 'hover:enter' && el.onEnter) el.onEnter();
     },
   };
   return el;
 }
 
+// An Online Mod list item: focus and the watched mark (.torrent-item__viewed) as Online Mod sets them.
+// `onEnter` is what Online Mod does when the item is pressed.
+function onlineItem(text, { focused = false, viewed = false, onEnter } = {}) {
+  const el = fakeElement(text, undefined, focused);
+  el.querySelector = (sel) => (sel === '.torrent-item__viewed' && viewed ? {} : null);
+  el.onEnter = onEnter;
+  return el;
+}
+
 // A plugin in a fake Lampa with a fake DOM, connected to its own server. `ctx.api` talks to that server.
 // `focus`: what document.hasFocus() returns; left out, the document has no hasFocus at all.
-async function rig(elements, { controller = 'content', player = false, focus, visibility } = {}) {
+// `listMs`: the plugin's wait for Online Mod's list, shortened for the test.
+// ctx.online: Online Mod's list items (.selector.online); ctx.menu: the items of an open Lampa Select.
+async function rig(elements, { controller = 'content', player = false, focus, visibility, listMs } = {}) {
   const { proc, url } = await startServer();
   const plugin = await httpRequest('GET', url + '/plugin.js');
   const Lampa = fakeLampa();
   // calls come from the plugin's vm realm: copy them so deepEqual compares plain objects
-  const ctx = { Lampa, elements, controller, focus, visibility, get calls() { return JSON.parse(JSON.stringify(Lampa.calls)); } };
+  const ctx = { Lampa, elements, controller, focus, visibility, online: [], menu: [], injected: [], get calls() { return JSON.parse(JSON.stringify(Lampa.calls)); } };
   const rec = (name) => (...args) => Lampa.calls.push([name, ...args]);
   Lampa.Search = { open: rec('Search.open') };
   Lampa.Activity = { push: rec('Activity.push'), active: () => ({ component: 'main', title: 'Главная' }) };
@@ -279,11 +292,12 @@ async function rig(elements, { controller = 'content', player = false, focus, vi
     move: rec('Controller.move'),
     enter: rec('Controller.enter'),
     back: rec('Controller.back'),
-    focus: (el) => Lampa.calls.push(['Controller.focus', elements.indexOf(el)]),
+    focus: (el) => Lampa.calls.push(['Controller.focus', elements.includes(el) ? elements.indexOf(el) : el.textContent]),
     enabled: () => ({ name: ctx.controller }),
   };
   const document = {
-    querySelectorAll: (sel) => (sel === '.selector' ? ctx.elements : []),
+    querySelectorAll: (sel) => ({ '.selector': ctx.elements, '.selector.online': ctx.online, '.selectbox-item': ctx.menu })[sel] || [],
+    querySelector: () => null,
     createEvent: () => ({ initEvent(type) { this.type = type; } }),
   };
   if (focus !== undefined) document.hasFocus = () => ctx.focus;
@@ -293,7 +307,24 @@ async function rig(elements, { controller = 'content', player = false, focus, vi
     t.unref();
     return t;
   };
-  const sandbox = { Lampa, document, innerWidth: 1920, innerHeight: 1080, XMLHttpRequest: FakeXHR, setTimeout: unrefTimeout, clearTimeout, console, appready: true };
+  // server.py gives every UI command an answer id; the bridge's shelf queues watch without one.
+  // A command in ctx.injected is the answer to the plugin's next poll instead of the server's.
+  class TapXHR extends FakeXHR {
+    send(body) {
+      if (this.method === 'GET' && this.url.includes('/poll?') && ctx.injected.length) {
+        const commands = ctx.injected.splice(0);
+        setTimeout(() => {
+          this.status = 200;
+          this.responseText = JSON.stringify({ commands });
+          if (this.onload) this.onload();
+        }, 0);
+        return;
+      }
+      super.send(body);
+    }
+  }
+  const sandbox = { Lampa, document, innerWidth: 1920, innerHeight: 1080, XMLHttpRequest: TapXHR, setTimeout: unrefTimeout, clearTimeout, console, appready: true };
+  if (listMs) sandbox.lampa_remote_watch_list_ms = listMs;
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(plugin.text, sandbox);
@@ -310,6 +341,12 @@ async function rig(elements, { controller = 'content', player = false, focus, vi
   Lampa.calls.length = 0; // drop the connected notice
   ctx.get = get;
   ctx.cmd = (obj) => post('/cmd', obj);
+  // Hand the plugin a command with no answer id; a screen command wakes the poll that waits now,
+  // and the plugin's next poll gets the injected command.
+  ctx.inject = async (command) => {
+    ctx.injected.push(command);
+    await ctx.cmd({ cmd: 'screen' });
+  };
   ctx.stop = () => proc.kill();
   return ctx;
 }
@@ -364,12 +401,42 @@ test('screen caps items and reports the player', async () => {
   }
 });
 
-test('open_card pushes a TMDB card', async () => {
+// On the stick a bare {id, source} card hangs Lampa's card screen on a spinner: the plugin fetches
+// the full card first and pushes it the way Lampa's own lists do.
+test('open_card fetches the full card and pushes full with it', async () => {
   const r = await rig([]);
   try {
-    const res = await r.cmd({ cmd: 'open_card', id: 40008, type: 'tv' });
+    const card = { id: 1447, name: 'Ясновидец', original_name: 'Psych', first_air_date: '2006-07-07', number_of_seasons: 8, source: 'tmdb' };
+    r.Lampa.Api = { full(params, onComplete) { r.Lampa.calls.push(['Api.full', params]); setTimeout(() => onComplete({ movie: card, persons: {} }), 10); } };
+    let res = await r.cmd({ cmd: 'open_card', id: 1447, type: 'tv' });
     assert.equal(res.ok, true, JSON.stringify(res));
-    assert.deepEqual(r.calls, [['Activity.push', { url: '', component: 'full', id: 40008, method: 'tv', source: 'tmdb', card: { id: 40008, source: 'tmdb' } }]]);
+    assert.ok(res.screen);
+    assert.deepEqual(r.calls, [
+      ['Api.full', { id: 1447, method: 'tv', source: 'tmdb', card: { id: 1447, source: 'tmdb' } }],
+      ['Activity.push', { url: '', component: 'full', id: 1447, method: 'tv', card, source: 'tmdb' }],
+    ]);
+
+    // Api.full fails: the TMDB record through Lampa's own TMDB access.
+    r.Lampa.calls.length = 0;
+    let url = null;
+    r.Lampa.Api = { full(params, onComplete, onError) { onError('boom'); } };
+    r.Lampa.TMDB = { api: (u) => 'https://tmdb.test/3/' + u, key: () => 'KEY' };
+    r.Lampa.Reguest = function () {
+      this.silent = (u, onComplete) => { url = u; onComplete({ id: 603, title: 'Матрица', original_title: 'The Matrix', release_date: '1999-03-30' }); };
+    };
+    res = await r.cmd({ cmd: 'open_card', id: 603, type: 'movie' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.match(url, /^https:\/\/tmdb\.test\/3\/movie\/603\?language=ru&api_key=KEY$/);
+    const raw = { id: 603, title: 'Матрица', original_title: 'The Matrix', release_date: '1999-03-30', source: 'tmdb' };
+    assert.deepEqual(r.calls, [['Activity.push', { url: '', component: 'full', id: 603, method: 'movie', card: raw, source: 'tmdb' }]]);
+
+    // No card at all: an error, and no card screen that would hang.
+    r.Lampa.calls.length = 0;
+    r.Lampa.Reguest = function () { this.silent = (u, onComplete, onError) => onError('TMDB down'); };
+    res = await r.cmd({ cmd: 'open_card', id: 603, type: 'movie' });
+    assert.equal(res.ok, false);
+    assert.equal(res.error, 'TMDB down');
+    assert.deepEqual(r.calls, []);
   } finally {
     r.stop();
   }
@@ -674,6 +741,260 @@ test('card poster is reported', async () => {
     r.Lampa.Player.listener.send('start', { title: 'y' });
     await waitFor(async () => (await r.get('/now')).card?.id === 2, 'second card');
     assert.equal((await r.get('/now')).card.poster, null);
+  } finally {
+    r.stop();
+  }
+});
+
+
+// ---- watch: play a title through Online Mod and pick up where it stopped ----
+
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+const MOVIE = { id: 157336, title: 'Интерстеллар', original_title: 'Interstellar', release_date: '2014-11-05', source: 'tmdb' };
+const SHOW = { id: 1447, name: 'Ясновидец', original_title: 'Psych', original_name: 'Psych', first_air_date: '2006-07-07', number_of_seasons: 8, source: 'tmdb' };
+// Item texts as Online Mod shows them on the stick (spike notes 2026-11-29).
+const voice = (name, seen = '0 с. из 0 с. / 0%') => name + ' 360p ~ 1080p / Просмотрено - ' + seen;
+const episode = (n, seen) => 'S1 / Серия ' + n + ' 360p ~ 1080p / Universal Russia / Просмотрено - ' + seen;
+
+// A rig with Online Mod installed (or not): Api.full gives Lampa's full card, and each push of
+// Online Mod's activity shows the next of `lists` (a function of the rig making the items) a moment later.
+async function watchRig(card, lists, { onlineMod = true, ...opts } = {}) {
+  const r = await rig([], { listMs: 3000, ...opts });
+  let active = 'full';
+  let pushes = 0;
+  r.Lampa.Component = { get: (name) => (onlineMod && name === 'online_mod' ? function OnlineMod() {} : undefined) };
+  r.Lampa.Api = { full(params, onComplete) { r.Lampa.calls.push(['Api.full', params]); setTimeout(() => onComplete({ movie: card }), 10); } };
+  r.Lampa.Activity.active = () => ({ component: active, title: '' });
+  r.Lampa.Activity.push = (a) => {
+    r.Lampa.calls.push(['Activity.push', a]);
+    active = a.component;
+    const list = a.component === 'online_mod' ? lists[pushes++] : null;
+    if (list) setTimeout(() => { r.online = list(r); }, 50);
+  };
+  return r;
+}
+
+const pushed = (r) => r.calls.filter((c) => c[0] === 'Activity.push').map((c) => c[1].component);
+
+test('watch plays the focused movie item', async () => {
+  let items;
+  const r = await watchRig(MOVIE, [() => (items = [
+    onlineItem(voice('Дубляж')),
+    onlineItem(voice('Многоголосый закадровый'), { focused: true }),
+    onlineItem(voice('Студия Омикрон')),
+  ])]);
+  try {
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(res.data, { title: 'Интерстеллар', item: voice('Многоголосый закадровый'), resume_s: null, timecode: null });
+    assert.deepEqual(items.map((el) => el.events), [[], ['hover:enter'], []]);
+    assert.deepEqual(r.calls.slice(0, 2), [
+      ['Api.full', { id: 157336, method: 'movie', source: 'tmdb', card: { id: 157336, source: 'tmdb' } }],
+      ['Activity.push', { url: '', title: 'Онлайн Мод', component: 'online_mod', search: 'Интерстеллар', search_one: 'Интерстеллар', search_two: 'Interstellar', movie: MOVIE, page: 1 }],
+    ]);
+    assert.ok(res.screen);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch reports resume_s from the timeline', async () => {
+  let items;
+  const r = await watchRig(SHOW, [(rr) => (items = [
+    onlineItem(episode(5, '42 м. из 43 м. / 98%'), { viewed: true }),
+    // Lampa asks "start from 17:30?" (player_timecode 'ask') and goes on by itself after 8 s.
+    onlineItem(episode(6, '17 м. из 43 м. / 41%'), { focused: true, viewed: true, onEnter: () => { rr.controller = 'select'; rr.menu = [onlineItem('Начать с 17:30?'), onlineItem('Начать сначала')]; } }),
+    onlineItem(episode(7, '0 с. из 0 с. / 0%')),
+  ])]);
+  try {
+    r.Lampa.Utils = { hash: (s) => 'h:' + s };
+    r.Lampa.Timeline = { view: (hash) => (hash === 'h:16Psych' ? { percent: 41, time: 1050, duration: 2580 } : { percent: 0, time: 0, duration: 0 }) };
+    r.Lampa.Storage = { field: (name) => (name === 'player_timecode' ? 'ask' : undefined) };
+    const res = await r.cmd({ cmd: 'watch', id: 1447, type: 'tv' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(res.data, { title: 'Ясновидец', item: episode(6, '17 м. из 43 м. / 41%'), resume_s: 1050, timecode: 'ask' });
+    assert.deepEqual(items.map((el) => el.events), [[], ['hover:enter'], []]);
+    await sleep(800);
+    assert.deepEqual(r.menu.map((el) => el.events), [[], []], 'Lampa\'s own question is left alone');
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch with timecode again reports no resume', async () => {
+  let items;
+  const r = await watchRig(MOVIE, [() => (items = [
+    onlineItem(voice('Дубляж', '46 м. из 2 ч. 49 м. / 27%'), { focused: true, viewed: true }),
+    onlineItem(voice('Сербин')),
+  ])]);
+  try {
+    r.Lampa.Utils = { hash: (s) => 'h:' + s };
+    r.Lampa.Timeline = { view: (hash) => (hash === 'h:Interstellar' ? { percent: 27, time: 2760, duration: 10140 } : { percent: 0, time: 0, duration: 0 }) };
+    r.Lampa.Storage = { field: (name) => (name === 'player_timecode' ? 'again' : undefined) };
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(res.data, { title: 'Интерстеллар', item: voice('Дубляж', '46 м. из 2 ч. 49 м. / 27%'), resume_s: null, timecode: 'again' });
+    assert.deepEqual(items.map((el) => el.events), [['hover:enter'], []]);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch moves past a finished episode', async () => {
+  let items;
+  const r = await watchRig(SHOW, [() => (items = [
+    onlineItem(episode(5, '42 м. из 43 м. / 98%'), { viewed: true }),
+    onlineItem(episode(6, '41 м. из 43 м. / 95%'), { focused: true, viewed: true }),
+    onlineItem(episode(7, '0 с. из 0 с. / 0%')),
+  ])]);
+  try {
+    const res = await r.cmd({ cmd: 'watch', id: 1447, type: 'tv' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.data.item, episode(7, '0 с. из 0 с. / 0%'));
+    assert.equal(res.data.resume_s, null);
+    assert.deepEqual(items.map((el) => el.events), [[], [], ['hover:enter']]);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch stops at a finished season', async () => {
+  let items;
+  const r = await watchRig(SHOW, [() => (items = [
+    onlineItem(episode(7, '42 м. из 43 м. / 98%'), { viewed: true }),
+    onlineItem(episode(8, '43 м. из 43 м. / 99%'), { focused: true, viewed: true }),
+  ])]);
+  try {
+    const res = await r.cmd({ cmd: 'watch', id: 1447, type: 'tv' });
+    assert.equal(res.ok, false);
+    assert.equal(res.error, 'season_done');
+    assert.deepEqual(items.map((el) => el.events), [[], []]);
+    assert.ok(res.screen);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch picks the similar that matches the card', async () => {
+  let similars;
+  let voices;
+  const r = await watchRig(MOVIE, [(rr) => (similars = [
+    onlineItem('Наука «Интерстеллар» 2014 / The Science of Interstellar', { focused: true }),
+    onlineItem('Интерстеллар 2015 / Interstellar'),
+    onlineItem('ИНТЕРСТЕЛЛАР! 2014 / Interstellar', {
+      onEnter: () => setTimeout(() => { rr.online = voices = [onlineItem(voice('Дубляж'), { focused: true }), onlineItem(voice('Сербин'))]; }, 100),
+    }),
+  ])]);
+  try {
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.data.item, voice('Дубляж'));
+    assert.deepEqual(similars.map((el) => el.events), [[], [], ['hover:enter']]);
+    assert.deepEqual(voices.map((el) => el.events), [['hover:enter'], []]);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch refuses ambiguous similars', async () => {
+  const lists = [
+    // two match the card
+    () => [onlineItem('Интерстеллар 2014 / Interstellar', { focused: true }), onlineItem('Interstellar 2014 / Интерстеллар')],
+    // none does: never the first one blindly
+    () => [onlineItem('Наука «Интерстеллар» 2014 / The Science of Interstellar', { focused: true })],
+  ];
+  const shown = [];
+  const r = await watchRig(MOVIE, lists.map((make) => () => { const items = make(); shown.push(items); return items; }));
+  try {
+    for (let i = 0; i < 2; i++) {
+      const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+      assert.equal(res.ok, false, JSON.stringify(res));
+      assert.equal(res.error, 'ambiguous_source');
+    }
+    assert.equal(shown.length, 2);
+    assert.deepEqual(shown.flat().map((el) => el.events), [[], [], []]);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch takes the first item of a voice menu', async () => {
+  const r = await watchRig(MOVIE, [(rr) => [
+    onlineItem('Интерстеллар 360p ~ 1080p / Просмотрено - 0 с. из 0 с. / 0%', { focused: true, onEnter: () => setTimeout(() => {
+      rr.controller = 'select';
+      rr.menu = [onlineItem('Дубляж'), onlineItem('Многоголосый закадровый')];
+    }, 100) }),
+  ]]);
+  try {
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    await waitFor(() => r.menu.length && r.menu[0].events.length, 'menu item pressed', 3000);
+    assert.deepEqual(r.menu.map((el) => el.events), [['hover:enter'], []]);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch without online_mod', async () => {
+  const r = await watchRig(MOVIE, [], { onlineMod: false });
+  try {
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.ok, false);
+    assert.equal(res.error, 'no_online_mod');
+    assert.deepEqual(r.calls, []);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch times out without sources', async () => {
+  const r = await watchRig(MOVIE, [null], { listMs: 600 });
+  try {
+    const started = Date.now();
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.ok, false);
+    assert.equal(res.error, 'no_sources');
+    assert.ok(Date.now() - started >= 600);
+    assert.deepEqual(pushed(r), ['online_mod']);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch without an id falls back to the card', async () => {
+  const r = await watchRig(SHOW, [], { onlineMod: false });
+  try {
+    await r.inject({ cmd: 'watch', card: 1447, type: 'tv' });
+    await waitFor(() => pushed(r).length, 'card to open');
+    assert.deepEqual(r.calls, [
+      ['Api.full', { id: 1447, method: 'tv', source: 'tmdb', card: { id: 1447, source: 'tmdb' } }],
+      ['Activity.push', { url: '', component: 'full', id: 1447, method: 'tv', card: SHOW, source: 'tmdb' }],
+    ]);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch refuses while settings are open', async () => {
+  const r = await watchRig(MOVIE, [() => [onlineItem(voice('Дубляж'), { focused: true })]], { controller: 'settings' });
+  try {
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.ok, false);
+    assert.equal(res.error, 'settings');
+    assert.equal(res.screen.settings, true);
+    assert.deepEqual(r.calls, []);
+  } finally {
+    r.stop();
+  }
+});
+
+test('play still resumes the player', async () => {
+  const r = await watchRig(MOVIE, [], { player: true });
+  try {
+    const res = await r.cmd({ cmd: 'play' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    await waitFor(() => r.calls.some((c) => c[0] === 'play'), 'player to resume');
+    assert.deepEqual(r.calls, [['play']]);
   } finally {
     r.stop();
   }

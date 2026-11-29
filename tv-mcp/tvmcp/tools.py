@@ -13,7 +13,9 @@ from .tv import KeyStep, Tv
 
 INSTRUCTIONS = (
     "Controls the living-room TV through an Android TV stick. Call tv_status first. "
-    "Use lampa_* for Lampa and youtube for YouTube instead of pressing keys. "
+    "Which app for what: to play a movie or series use Lampa (lampa_play); anything about YouTube "
+    "(search, a link, play) goes to youtube, which opens in SmartTube beta; anything about VK Video or VK "
+    "goes to vk_video. Use these tools instead of pressing keys. "
     "System settings and the app store are off limits: the owner opens them with the remote. "
     "Errors and refusals come in Russian; pass them on to the user."
 )
@@ -166,8 +168,9 @@ def build_server(tv: Tv) -> MCPServer:
 
     @tool(
         "youtube",
-        "Open YouTube on the stick (SmartTube): give exactly one of query (search; play=true starts the "
-        "first result) or url (a YouTube link). Only YouTube links can be opened.",
+        "Use this for anything about YouTube: opens it on the stick in SmartTube beta. Give exactly one of "
+        "query (search; play=true starts the first result) or url (a YouTube link). Only YouTube links can "
+        "be opened.",
     )
     async def youtube(
         query: Annotated[str | None, Field(max_length=200, description="What to search for")] = None,
@@ -175,6 +178,18 @@ def build_server(tv: Tv) -> MCPServer:
         play: Annotated[bool, Field(description="With query: play the first result")] = False,
     ) -> Result:
         return await tv.youtube(query, url, play)
+
+    @tool(
+        "vk_video",
+        "Use this for anything about VK Video or VK: opens it on the stick in the VK app. Give exactly one of "
+        "query (search VK Video) or url (a vk.com/video or vkvideo.ru/video link). Only VK Video links can "
+        "be opened.",
+    )
+    async def vk_video(
+        query: Annotated[str | None, Field(max_length=200, description="What to search for")] = None,
+        url: Annotated[str | None, Field(max_length=2048, description="A vk.com/video or vkvideo.ru/video link")] = None,
+    ) -> Result:
+        return await tv.vk_video(query, url)
 
     @tool(
         "lampa_search",

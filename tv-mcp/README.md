@@ -17,7 +17,8 @@ continue-watching shelf, Lampa). Meant for Docker on a NAS behind a gateway.
 | `tv_apps`, `tv_open_app` | List the TV's apps; open one by package |
 | `tv_media` | Play, pause, seek, skip, next, previous; close Lampa's player |
 | `tv_continue_list`, `tv_continue` | The launcher's continue-watching shelf; reopen an item that is on it. A Lampa item starts playing through Online Mod, resuming; the answer says what plays |
-| `youtube` | Open a YouTube search or a link |
+| `youtube` | Open a YouTube search or a link in SmartTube beta |
+| `vk_video` | Search VK Video or open a `vk.com/video` / `vkvideo.ru/video` link in the VK app |
 | `lampa_play` | Play a movie or series in Lampa through Online Mod, resuming; several matches come back as a choice |
 | `lampa_open` | Open a Lampa section: history, bookmarks, likes, later, main, movies, series |
 | `lampa_search`, `lampa_screen`, `lampa_select`, `lampa_nav` | Search Lampa, read its screen, pick an item, move around |
@@ -34,6 +35,15 @@ checked against the screen in front at that moment:
 Text can be typed only on screens of the last row. A long press works only for OK (`DPAD_CENTER`,
 `ENTER`): a long HOME, for one, opens a system panel. `tv_power off` does nothing when the stick's screen is
 already off, because Power would wake it.
+
+## Which app for what
+
+The server tells the AI three rules: a movie or series plays in Lampa (`lampa_play`); anything about
+YouTube (search, a link, play) goes to `youtube`, which opens in SmartTube beta; anything about VK Video
+or VK goes to `vk_video`. `youtube` and `vk_video` open their links in `YOUTUBE_APP` / `VK_APP` through
+the bridge's trampoline forms (`tvbridge://open?app=…&url=…` and `…&search=…`), which need bridge 1.5.
+When the bridge is not connected, or the variable is blank in a config built in code, the plain link
+opens instead, in whatever app handles it. A blank environment variable counts as unset: the default applies.
 
 ## Development
 
@@ -121,6 +131,9 @@ Environment variables:
 | `FORBIDDEN_PACKAGES` | settings, Play Store, package installers, the app chooser (`android`) | Comma-separated packages that can't be opened |
 | `LAMPA_PACKAGE` | `top.rootu.lampa` | Lampa's package |
 | `YOUTUBE_LINK_STYLE` | `https` | `https` or `scheme` |
+| `YOUTUBE_APP` | `org.smarttube.beta` | Package `youtube` opens links in (through the bridge) |
+| `VK_APP` | `com.vk.tv` | Package `vk_video` opens links in (through the bridge) |
+| `VK_SEARCH` | `link` | `link`: search as `https://vk.com/video?q=…`; `search`: as the app's own search intent |
 | `APP_SETTLE_TIMEOUT_S` | `2.8` | Wait for the screen to settle after a key, 0 to 5 |
 | `HOST` | `0.0.0.0` | Listen address |
 | `PORT` | `8000` | Listen port (the health check follows it) |

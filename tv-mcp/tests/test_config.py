@@ -78,3 +78,14 @@ def test_settle_timeout_up_to_five_seconds():
     assert load_config({**BASE, "APP_SETTLE_TIMEOUT_S": "5"}, need_token=True).app_settle_timeout_s == 5.0
     with pytest.raises(TvError, match="APP_SETTLE_TIMEOUT_S"):
         load_config({**BASE, "APP_SETTLE_TIMEOUT_S": "6"}, need_token=True)
+
+
+def test_app_defaults_and_overrides():
+    c = load_config(BASE, need_token=True)
+    assert (c.youtube_app, c.vk_app, c.vk_search) == ("org.smarttube.beta", "com.vk.tv", "link")
+    c = load_config({**BASE, "YOUTUBE_APP": "a.b", "VK_APP": "c.d", "VK_SEARCH": "search"}, need_token=True)
+    assert (c.youtube_app, c.vk_app, c.vk_search) == ("a.b", "c.d", "search")
+    c = load_config({**BASE, "YOUTUBE_APP": " ", "VK_APP": "", "VK_SEARCH": " "}, need_token=True)
+    assert (c.youtube_app, c.vk_app, c.vk_search) == ("org.smarttube.beta", "com.vk.tv", "link")
+    with pytest.raises(TvError, match="VK_SEARCH"):
+        load_config({**BASE, "VK_SEARCH": "x"}, need_token=True)

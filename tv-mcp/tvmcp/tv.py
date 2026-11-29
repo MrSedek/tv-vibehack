@@ -46,6 +46,7 @@ from .errors import (
     TV_ON_NOTE,
     TV_TURNING_OFF,
     TvError,
+    VK_ONE_OF,
     YOUTUBE_ONE_OF,
     lampa_no_sources,
     lampa_nothing_found,
@@ -55,6 +56,7 @@ from .guard import LampaView, refusal_for_app, refusal_for_key, refusal_for_text
 from .keys import SETTLE_KEYS, normalize_key
 from .playing import describe, pick_source, plan_media
 from .remote import RemoteLink
+from . import vk
 from .youtube import check_link, search_link
 
 log = logging.getLogger(__name__)
@@ -487,10 +489,35 @@ class Tv:
             link = search_link(query, play=play, style=self._cfg.youtube_link_style)
         else:
             link = check_link(url.strip())
+        return await self._open_in_app(self._cfg.youtube_app, link)
+
+    async def vk_video(self, query: str | None = None, url: str | None = None) -> dict:
+        query = query if query and query.strip() else None
+        url = url if url and url.strip() else None
+        if (query is None) == (url is None):
+            raise TvError(VK_ONE_OF)
+        app = self._cfg.vk_app
+        if query is not None:
+            link = vk.search_link(query)
+            if self._cfg.vk_search == "search" and app and self._bridge.connected:
+                return await self._open_trampoline(f"tvbridge://open?app={quote(app, safe='')}&search={quote(query.strip(), safe='')}")
+        else:
+            link = vk.check_link(url.strip())
+        return await self._open_in_app(app, link)
+
+    async def _open_in_app(self, app: str, link: str) -> dict:
+        """Open a link in `app` through the bridge's trampoline; without the bridge or an app, as a plain link."""
+        if app and self._bridge.connected:
+            return await self._open_trampoline(
+                f"tvbridge://open?app={quote(app, safe='')}&url={quote(link, safe='')}", link
+            )
+        return await self._open_trampoline(link)
+
+    async def _open_trampoline(self, target: str, shown: str | None = None) -> dict:
         async with self._exclusive():
             self._need_remote()
-            front = await self._open(link)
-            return {"opened": link, "front_app": front}
+            front = await self._open(target)
+            return {"opened": shown or target, "front_app": front}
 
     async def lampa_search(self, query: str) -> dict:
         if not query.strip():

@@ -38,6 +38,8 @@ from tvmcp.errors import (
     TV_ALREADY_ON,
     TV_ON_NOTE,
     UNKNOWN_SCREEN,
+    VK_ONE_OF,
+    VK_ONLY_LINKS,
     YOUTUBE_ONE_OF,
 )
 from tvmcp.errors import (
@@ -68,7 +70,7 @@ LAUNCHER = "com.example.launcher"
 TOOL_NAMES = {
     "tv_status", "tv_power", "tv_press", "tv_type", "tv_volume", "tv_apps", "tv_open_app",
     "tv_media", "tv_continue_list", "tv_continue", "youtube", "lampa_search", "lampa_screen",
-    "lampa_select", "lampa_nav", "lampa_play", "lampa_open",
+    "lampa_select", "lampa_nav", "lampa_play", "lampa_open", "vk_video",
 }
 
 LAMPA_NOW = {
@@ -365,7 +367,8 @@ async def test_media_routes(rig):
 
 
 async def test_youtube_query_play(rig, tmp_path):
-    remote, _, server = rig
+    remote = FakeRemote()
+    server = build_server(Tv(make_cfg(tmp_path, youtube_app=""), remote, FakeBridge()))
     await call(server, "youtube", query="lofi girl", play=True)
     assert remote.sent == [("link", "https://www.youtube.com/results?search_query=lofi+girl&method=play")]
     remote.sent.clear()
@@ -377,7 +380,9 @@ async def test_youtube_query_play(rig, tmp_path):
     with pytest.raises(ToolError, match="только ссылки YouTube"):
         await server.call_tool("youtube", {"url": "https://evil.example/watch"})
     remote.sent.clear()
-    scheme = build_server(Tv(make_cfg(tmp_path, youtube_link_style="scheme"), remote, FakeBridge()))
+    scheme = build_server(
+        Tv(make_cfg(tmp_path, youtube_app="", youtube_link_style="scheme"), remote, FakeBridge())
+    )
     await call(scheme, "youtube", query="lofi", play=True)
     assert remote.sent == [("link", "youtube://search?query=lofi")]
 
@@ -483,6 +488,7 @@ async def test_everything_offline_fails_fast(tmp_path, monkeypatch):
             ("lampa_nav", '{"direction": "up"}'): STICK_OFFLINE,
             ("lampa_play", '{"query": "x"}'): STICK_OFFLINE,
             ("lampa_open", '{"section": "main"}'): STICK_OFFLINE,
+            ("vk_video", '{"query": "x"}'): STICK_OFFLINE,
         }
         assert {name for name, _ in expect} | {"tv_status"} == TOOL_NAMES
         for (name, args), text in expect.items():
@@ -1264,3 +1270,129 @@ async def test_lampa_play_unknown_plugin_error(lrig):
             await server.call_tool("lampa_play", {"card": 1, "type": "tv"})
         assert str(e.value).endswith(lampa_unknown_error(code))
     assert lampa_unknown_error(None).endswith("неизвестно")
+
+
+SMARTTUBE = "org.smarttube.beta"
+VK_PKG = "com.vk.tv"
+
+
+async def test_youtube_opens_in_smarttube_beta(rig):
+    remote, _, server = rig
+    await call(server, "youtube", query="lofi girl & chill", play=True)
+    link = "https://www.youtube.com/results?search_query=lofi+girl+%26+chill&method=play"
+    from urllib.parse import quote
+
+    assert remote.sent == [("link", f"tvbridge://open?app={SMARTTUBE}&url={quote(link, safe='')}")]
+    remote.sent.clear()
+    await call(server, "youtube", url="https://youtu.be/dQw4w9WgXcQ")
+    assert remote.sent == [
+        ("link", f"tvbridge://open?app={SMARTTUBE}&url=https%3A%2F%2Fyoutu.be%2FdQw4w9WgXcQ")
+    ]
+
+
+async def test_youtube_without_bridge_uses_plain_link(tmp_path):
+    remote = FakeRemote()
+    server = build_server(Tv(make_cfg(tmp_path), remote, FakeBridge(connected=False)))
+    await call(server, "youtube", url="https://youtu.be/dQw4w9WgXcQ")
+    assert remote.sent == [("link", "https://youtu.be/dQw4w9WgXcQ")]
+    remote.sent.clear()
+    server = build_server(Tv(make_cfg(tmp_path, youtube_app=""), remote, FakeBridge()))
+    await call(server, "youtube", url="https://youtu.be/dQw4w9WgXcQ")
+    assert remote.sent == [("link", "https://youtu.be/dQw4w9WgXcQ")]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://evil.example/video-1_2",
+        "javascript:alert(1)",
+        "https://user@vk.com/video-1_2",
+        "https://vk.com:8443/video-1_2",
+        "https://vk.com.evil.com/video-1_2",
+        "https://vk.com/video-1_2 x",
+        "https://vk.com/video-1_2\nx",
+        "ftp://vk.com/video-1_2",
+        "https://vk.com/feed",
+        "https://vkvideo.ru/feed",
+        "https://youtu.be/x",
+    ],
+)
+async def test_vk_video_link_checked(rig, url):
+    remote, _, server = rig
+    with pytest.raises(ToolError, match=VK_ONLY_LINKS):
+        await server.call_tool("vk_video", {"url": url})
+    assert remote.sent == []
+
+
+async def test_vk_video_link_opens_in_vk_app(rig):
+    remote, _, server = rig
+    await call(server, "vk_video", url="https://VK.com/video-1_2?t=5")
+    assert remote.sent == [
+        ("link", f"tvbridge://open?app={VK_PKG}&url=https%3A%2F%2Fvk.com%2Fvideo-1_2%3Ft%3D5")
+    ]
+    remote.sent.clear()
+    await call(server, "vk_video", url="https://vkvideo.ru/video/@club1")
+    assert remote.sent[0][1].startswith(f"tvbridge://open?app={VK_PKG}&url=https%3A%2F%2Fvkvideo.ru%2Fvideo")
+
+
+async def test_vk_video_search_link(rig):
+    remote, _, server = rig
+    await call(server, "vk_video", query="котики & собаки")
+    assert remote.sent == [
+        (
+            "link",
+            f"tvbridge://open?app={VK_PKG}&url="
+            "https%3A%2F%2Fvk.com%2Fvideo%3Fq%3D%25D0%25BA%25D0%25BE%25D1%2582%25D0%25B8%25D0%25BA%25D0%25B8"
+            "%2520%2526%2520%25D1%2581%25D0%25BE%25D0%25B1%25D0%25B0%25D0%25BA%25D0%25B8",
+        )
+    ]
+
+
+async def test_vk_video_search_intent(tmp_path):
+    remote = FakeRemote()
+    server = build_server(Tv(make_cfg(tmp_path, vk_search="search"), remote, FakeBridge()))
+    await call(server, "vk_video", query="котики & собаки")
+    assert remote.sent == [
+        (
+            "link",
+            f"tvbridge://open?app={VK_PKG}&search="
+            "%D0%BA%D0%BE%D1%82%D0%B8%D0%BA%D0%B8%20%26%20%D1%81%D0%BE%D0%B1%D0%B0%D0%BA%D0%B8",
+        )
+    ]
+
+
+async def test_vk_video_without_bridge_or_app_uses_plain_link(tmp_path):
+    for cfg_over, bridge in (({}, FakeBridge(connected=False)), ({"vk_app": ""}, FakeBridge())):
+        for mode in ("link", "search"):
+            remote = FakeRemote()
+            server = build_server(Tv(make_cfg(tmp_path, vk_search=mode, **cfg_over), remote, bridge))
+            await call(server, "vk_video", query="cats")
+            assert remote.sent == [("link", "https://vk.com/video?q=cats")]
+            remote.sent.clear()
+            await call(server, "vk_video", url="https://vk.com/video-1_2")
+            assert remote.sent == [("link", "https://vk.com/video-1_2")]
+
+
+async def test_vk_video_one_of(rig):
+    remote, _, server = rig
+    for args in ({}, {"query": "a", "url": "https://vk.com/video-1_2"}, {"query": "  "}):
+        with pytest.raises(ToolError, match=VK_ONE_OF):
+            await server.call_tool("vk_video", args)
+    assert remote.sent == []
+
+
+async def test_vk_video_description_and_annotations(rig):
+    _, _, server = rig
+    tool = next(t for t in await server.list_tools() if t.name == "vk_video")
+    assert "VK Video" in tool.description and "VK" in tool.description
+    assert tool.annotations.read_only_hint is False and tool.annotations.destructive_hint is False
+    yt = next(t for t in await server.list_tools() if t.name == "youtube")
+    assert "SmartTube" in yt.description
+
+
+async def test_server_instructions_say_which_app_for_what(rig):
+    _, _, server = rig
+    text = server.instructions
+    assert "lampa_play" in text and "Lampa" in text
+    assert "youtube" in text and "SmartTube" in text
+    assert "vk_video" in text and "VK" in text

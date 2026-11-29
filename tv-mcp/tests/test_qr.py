@@ -54,3 +54,23 @@ def test_qr_url_option_overrides_env(capsys, monkeypatch):
     monkeypatch.setenv("MCP_TOKEN", "t")
     monkeypatch.setenv("PUBLIC_URL", "ftp://bad")
     assert cli.main(["qr", "--url", "http://nas/mcp", "--name", "Дом"]) == 0
+
+
+def test_render_is_black_on_white_half_blocks():
+    import segno
+
+    from tvmcp.qr import ANSI_PREFIX, ANSI_RESET, BORDER, render
+
+    out = render(LINK)
+    lines = out.splitlines()
+    size = segno.make(LINK, error="m").symbol_size(scale=1, border=0)[0]
+    assert len(lines) == -(-(size + 2 * BORDER) // 2)
+    assert all(line.startswith(ANSI_PREFIX) and line.endswith(ANSI_RESET) for line in lines)
+    assert ANSI_PREFIX == "\x1b[30;47m" and ANSI_RESET == "\x1b[0m"
+    body = [line[len(ANSI_PREFIX):-len(ANSI_RESET)] for line in lines]
+    assert all(len(b) == size + 2 * BORDER for b in body)
+    # the top-left finder-pattern module is dark: it sits at row/column BORDER, and row BORDER is even,
+    # so it is the top half of a line whose bottom module (row BORDER + 1) is dark too
+    assert body[BORDER // 2][BORDER] == "\u2588"
+    # the quiet zone is light
+    assert set(body[0]) == {" "}

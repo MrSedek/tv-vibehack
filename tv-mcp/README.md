@@ -84,6 +84,10 @@ publish the port at all: drop `-p` and point the gateway at `http://tv-mcp:8000/
 runs as `tvmcp` (uid 10001), who owns `/state`; a new named volume inherits that owner. The image's
 `HEALTHCHECK` calls `/health` on `PORT`.
 
+A state volume made by an older image that ran as root stays root-owned and the server can't write
+to it. Hand it over once: `docker run --rm -v tv-mcp-state:/state --user root --entrypoint chown tv-mcp 10001:10001 /state`
+(use your volume's name; on a bind mount, `chown 10001:10001` the directory).
+
 ## На NAS
 
 `compose.yaml` runs the server behind Traefik (external network `traefik_default`, no published port) at
@@ -112,7 +116,7 @@ Environment variables:
 | `MCP_TOKEN` | required for `serve` | Bearer token for `/mcp` |
 | `STATE_DIR` | `/state` | Pairing state |
 | `CLIENT_NAME` | `home-ai (NAS)` | Name the TV shows for this client |
-| `FORBIDDEN_PACKAGES` | settings, Play Store, installers | Comma-separated packages that can't be opened |
+| `FORBIDDEN_PACKAGES` | settings, Play Store, package installers, the app chooser (`android`) | Comma-separated packages that can't be opened |
 | `LAMPA_PACKAGE` | `top.rootu.lampa` | Lampa's package |
 | `YOUTUBE_LINK_STYLE` | `https` | `https` or `scheme` |
 | `APP_SETTLE_TIMEOUT_S` | `2.8` | Wait for the screen to settle after a key, 0 to 5 |

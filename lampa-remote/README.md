@@ -127,7 +127,9 @@ is not polling, `504` that it did not answer within 5 s.
 
 `items` are Lampa's selectable elements that are on screen, in document order, at most 50, text
 trimmed to 80 characters. `settings` is true while Lampa's settings are open (the plugin guesses
-this from the active controller's name); `nav` (except `back`) and `select` are then refused with
+this from the active controller's name) and while the page has no focus, which is what happens when
+a long Back opens the menu of Lampa's Android shell over it (change Lampa's address, backup and
+restore...); `nav` (except `back`) and `select` are then refused with
 `"settings"` so a remote cannot change settings by accident. `GET /now` carries the same
 `settings` flag, and `card.poster` is the card's poster URL (`null` when Lampa has none).
 

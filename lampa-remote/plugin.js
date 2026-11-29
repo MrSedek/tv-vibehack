@@ -37,7 +37,7 @@
             playing: false,     // video is running (not paused)
             title: '',          // what the player shows, e.g. "Серия 3"
             display: '',        // card title + episode, ready to show
-            settings: settingsWasOpen, // Lampa's settings screen is open
+            settings: settingsWasOpen, // Lampa's settings screen is open, or the page has no focus
             card: null,         // {id, title, original_title, year, type, poster}
             season: null,       // parsed from the title, e.g. "S1 / Серия 2" -> 1
             episode: null,      // ... -> 2
@@ -157,10 +157,26 @@
     }
 
     // Lampa's settings screen takes the controller; its name is a guess until checked on a TV.
+    // A page without focus counts too: long Back opens the native menu of Lampa's Android shell
+    // (change Lampa's address, backup and restore...) over the page, and the page loses focus.
     function settingsOpen() {
+        return lampaSettingsOpen() || pageUnfocused();
+    }
+
+    function lampaSettingsOpen() {
         try {
             var c = Lampa.Controller && Lampa.Controller.enabled && Lampa.Controller.enabled();
             return !!(c && /settings/i.test(c.name || ''));
+        } catch (e) {
+            return false;
+        }
+    }
+
+    // Only when the page can tell: without document.hasFocus nothing changes.
+    function pageUnfocused() {
+        try {
+            return typeof document !== 'undefined' && !!document && typeof document.hasFocus === 'function'
+                && document.hasFocus() === false;
         } catch (e) {
             return false;
         }

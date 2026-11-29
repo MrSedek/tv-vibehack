@@ -272,12 +272,13 @@ function fakeElement(text, rect = { top: 100, left: 100, width: 200, height: 50 
 }
 
 // A plugin in a fake Lampa with a fake DOM, connected to its own server. `ctx.api` talks to that server.
-async function rig(elements, { controller = 'content', player = false } = {}) {
+// `focus`: what document.hasFocus() returns; left out, the document has no hasFocus at all.
+async function rig(elements, { controller = 'content', player = false, focus } = {}) {
   const { proc, url } = await startServer();
   const plugin = await httpRequest('GET', url + '/plugin.js');
   const Lampa = fakeLampa();
   // calls come from the plugin's vm realm: copy them so deepEqual compares plain objects
-  const ctx = { Lampa, elements, controller, get calls() { return JSON.parse(JSON.stringify(Lampa.calls)); } };
+  const ctx = { Lampa, elements, controller, focus, get calls() { return JSON.parse(JSON.stringify(Lampa.calls)); } };
   const rec = (name) => (...args) => Lampa.calls.push([name, ...args]);
   Lampa.Search = { open: rec('Search.open') };
   Lampa.Activity = { push: rec('Activity.push'), active: () => ({ component: 'main', title: 'Главная' }) };
@@ -292,6 +293,7 @@ async function rig(elements, { controller = 'content', player = false } = {}) {
     querySelectorAll: (sel) => (sel === '.selector' ? ctx.elements : []),
     createEvent: () => ({ initEvent(type) { this.type = type; } }),
   };
+  if (focus !== undefined) document.hasFocus = () => ctx.focus;
   const unrefTimeout = (fn, ms) => {
     const t = setTimeout(fn, ms);
     t.unref();
@@ -305,6 +307,9 @@ async function rig(elements, { controller = 'content', player = false } = {}) {
   const get = async (p) => JSON.parse((await httpRequest('GET', url + p)).text);
   const post = async (p, obj) => JSON.parse((await httpRequest('POST', url + p, JSON.stringify(obj), { 'Content-Type': 'application/json' })).text);
   await waitFor(async () => (await get('/now')).tv_connected, 'plugin to connect');
+  // The server sees the first poll before the plugin has its answer; the notice (and the report
+  // before it) come with that answer, so wait for them rather than let them land mid-test.
+  await waitFor(() => Lampa.calls.some((c) => c[0] === 'Noty.show'), 'connected notice');
   Lampa.calls.length = 0; // drop the connected notice
   ctx.get = get;
   ctx.cmd = (obj) => post('/cmd', obj);
@@ -456,6 +461,22 @@ test('settings flag reaches /now', async () => {
     await waitFor(async () => (await r.get('/now')).settings === true, 'settings flag', 3000);
     r.controller = 'content';
     await waitFor(async () => (await r.get('/now')).settings === false, 'settings flag off', 3000);
+  } finally {
+    r.stop();
+  }
+});
+
+// Long Back opens the native menu of Lampa's Android shell (change Lampa's address, backup and
+// restore...) over the page: the page loses focus, and that counts as settings.
+test('a page without focus reports settings', async () => {
+  const r = await rig([], { focus: false });
+  try {
+    await waitFor(async () => (await r.get('/now')).settings === true, 'settings flag without focus', 3000);
+    const res = await r.cmd({ cmd: 'nav', dir: 'down' });
+    assert.equal(res.error, 'settings');
+    assert.equal(res.screen.settings, true);
+    r.focus = true;
+    await waitFor(async () => (await r.get('/now')).settings === false, 'settings flag with focus back', 3000);
   } finally {
     r.stop();
   }

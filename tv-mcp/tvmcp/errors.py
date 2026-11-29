@@ -62,6 +62,10 @@ def lampa_no_sources(title: str) -> str:
     return f"Online Mod не нашёл источников для «{title}»"
 
 
+def lampa_unknown_error(code: object) -> str:
+    return f"Lampa ответила ошибкой: {code or 'неизвестно'}"
+
+
 def lampa_nothing_found(query: str) -> str:
     return f"ничего не нашлось по запросу «{query}»"
 

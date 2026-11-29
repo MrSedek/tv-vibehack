@@ -51,6 +51,7 @@ from tvmcp.errors import (
     LAMPA_TIMECODE_AGAIN,
     lampa_no_sources,
     lampa_nothing_found,
+    lampa_unknown_error,
 )
 from tvmcp.errors import TvError
 from tvmcp.guard import LampaView
@@ -1105,7 +1106,7 @@ def _watch_ok(**data):
 
 async def test_lampa_play_exact_starts_watch(lrig):
     _, bridge, server = lrig
-    bridge.now = LAMPA_NOW
+    asyncio.get_running_loop().call_later(0.05, setattr, bridge, "now", LAMPA_NOW)
     bridge.lampa_replies.extend([_find(HANNIBAL), _watch_ok()])
     r = await call(server, "lampa_play", query="ганнибал")
     assert bridge.calls == [
@@ -1230,3 +1231,36 @@ async def test_new_lampa_tools_annotations(lrig):
         assert t.annotations.read_only_hint is False and t.annotations.destructive_hint is False
     assert "play" in tools["lampa_play"].description.lower()
     assert "lampa_play" in tools["lampa_search"].description
+
+
+async def test_lampa_play_ignores_stale_now_and_prefers_plugin_title(lrig):
+    _, bridge, server = lrig
+    bridge.now = {**LAMPA_NOW, "title": "Старое"}  # the old session, before the call
+    bridge.lampa_replies.append(_watch_ok(title="Дюна"))
+    r = await call(server, "lampa_play", card=1, type="movie")
+    assert r["playing"] == "Дюна"
+    bridge.lampa_replies.append(_watch_ok(title="Дюна"))
+    asyncio.get_running_loop().call_later(0.05, setattr, bridge, "now", {**LAMPA_NOW, "title": "Dune (en)"})
+    r = await call(server, "lampa_play", card=1, type="movie")
+    assert r["playing"] == "Дюна"  # a fresh now is waited for, but the plugin's title wins
+
+
+async def test_continue_lampa_ignores_stale_now(lrig):
+    _, bridge, server = lrig
+    bridge.shelf = [{"key": "tmdb:tv:46952", "app": LAMPA, "title": "Ганнибал"}]
+    bridge.now = {**LAMPA_NOW, "title": "Старое"}
+    r = await call(server, "tv_continue", key="tmdb:tv:46952")
+    assert r["note"] == LAMPA_SHELF_NOT_PLAYING and "playing" not in r
+    asyncio.get_running_loop().call_later(0.05, setattr, bridge, "now", LAMPA_NOW)
+    r = await call(server, "tv_continue", key="tmdb:tv:46952")
+    assert r["playing"] == "Ганнибал"
+
+
+async def test_lampa_play_unknown_plugin_error(lrig):
+    _, bridge, server = lrig
+    for reply, code in (({"ok": False, "error": "weird"}, "weird"), ({"ok": False}, None)):
+        bridge.lampa_replies.append(reply)
+        with pytest.raises(ToolError) as e:
+            await server.call_tool("lampa_play", {"card": 1, "type": "tv"})
+        assert str(e.value).endswith(lampa_unknown_error(code))
+    assert lampa_unknown_error(None).endswith("неизвестно")

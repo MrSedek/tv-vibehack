@@ -49,6 +49,7 @@ from .errors import (
     YOUTUBE_ONE_OF,
     lampa_no_sources,
     lampa_nothing_found,
+    lampa_unknown_error,
 )
 from .guard import LampaView, refusal_for_app, refusal_for_key, refusal_for_text
 from .keys import SETTLE_KEYS, normalize_key
@@ -463,13 +464,14 @@ class Tv:
             item = next((i for i in self._bridge.shelf if isinstance(i, dict) and i.get("key") == key), None)
             if item is None:
                 raise TvError(BAD_SHELF_KEY)
+            since = self._bridge.now_at
             front = await self._open(f"tvbridge://open?k={quote(key, safe='')}")
             out = {"opened": key, "front_app": front}
             if item.get("title"):
                 out["title"] = item["title"]
             if item.get("app") == self._cfg.lampa_package:
                 # The bridge's trampoline queues a `watch` for the plugin: wait for the player.
-                now = await self._wait_lampa_playing(SHELF_PLAYING_WAIT_S)
+                now = await self._wait_lampa_playing(SHELF_PLAYING_WAIT_S, since)
                 if now is None:
                     out["note"] = LAMPA_SHELF_NOT_PLAYING
                 else:
@@ -495,13 +497,16 @@ class Tv:
             raise TvError(EMPTY_QUERY)
         return await self._lampa("search", query=query.strip())
 
-    async def _wait_lampa_playing(self, wait_s: float) -> dict | None:
-        """The bridge's `now` once Lampa is playing, or None when it did not within `wait_s`."""
+    async def _wait_lampa_playing(self, wait_s: float, since: float | None) -> dict | None:
+        """The bridge's `now` once Lampa is playing, or None when it did not within `wait_s`.
+
+        `since` is `now_at` from before the action: a `now` that arrived earlier is the old session."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + wait_s
         while True:
             now = self._bridge.now
-            if isinstance(now, dict) and now.get("app") == self._cfg.lampa_package and pick_source(now):
+            fresh = self._bridge.now_at != since
+            if fresh and isinstance(now, dict) and now.get("app") == self._cfg.lampa_package and pick_source(now):
                 return now
             if loop.time() >= deadline:
                 return None
@@ -519,7 +524,7 @@ class Tv:
             return TvError(LAMPA_AMBIGUOUS_SOURCE)
         if code == "season_done":
             return TvError(LAMPA_SEASON_DONE)
-        return TvError(f"Lampa ответила ошибкой: {code}")
+        return TvError(lampa_unknown_error(code))
 
     async def lampa_play(
         self,
@@ -552,13 +557,14 @@ class Tv:
             card, kind, title = picked["id"], picked.get("type"), picked.get("title") or query
         elif kind is None:
             raise TvError(LAMPA_CARD_NEEDS_TYPE)
+        since = self._bridge.now_at
         reply = await self._lampa("watch", id=card, type=kind, timeout=LAMPA_WATCH_TIMEOUT_S)
         if reply.get("ok") is False:
             raise self._lampa_failure(reply, title)
         data = reply.get("data") if isinstance(reply.get("data"), dict) else {}
-        now = await self._wait_lampa_playing(LAMPA_PLAYING_WAIT_S)
+        now = await self._wait_lampa_playing(LAMPA_PLAYING_WAIT_S, since)
         out = {
-            "playing": (now.get("title") if now else None) or data.get("title") or title,
+            "playing": data.get("title") or (now.get("title") if now else None) or title,
             "item": data.get("item"),
             "resumed_from": data.get("resume_s"),
         }

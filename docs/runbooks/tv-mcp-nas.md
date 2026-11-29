@@ -77,11 +77,16 @@ ssh nas
 ```
 
 ```bash
-cd ~/tv-mcp && cp -n .env.example .env && sed -i "s/^MCP_TOKEN=.*/MCP_TOKEN=$(openssl rand -hex 32)/" .env && chmod 600 .env
+cd ~/tv-mcp && cp -n .env.example .env && chmod 600 .env
 ```
 
-Проверка: `grep -c '^MCP_TOKEN=[0-9a-f]\{64\}$' .env` → `1`. Токен никуда не копировать: в Tolk он попадёт
-через QR-код (шаг 3).
+```bash
+grep -q '^MCP_TOKEN=$' .env && sed -i "s/^MCP_TOKEN=$/MCP_TOKEN=$(openssl rand -hex 32)/" .env
+```
+
+Токен создаётся, только если его ещё нет: повторный запуск шага не сменит токен и не отключит Tolk.
+Проверка: `grep -c '^MCP_TOKEN=[0-9a-f]\{64\}$' .env` → `1`. Токен никуда не копировать: в Tolk он
+попадёт через QR-код (шаг 3).
 
 ### 2.3. Собрать образ
 
@@ -121,6 +126,8 @@ sudo docker compose up -d
 - `sudo docker compose ps` → `tv-mcp` в состоянии `healthy` (через ~30 с);
 - `sudo docker compose exec tv-mcp tvmcp status` → в `links` всё `true`;
 - с Mac: `curl -s https://tv-mcp.nas.sedek.eu/health` → `ok`; `curl -s -o /dev/null -w '%{http_code}\n' https://tv-mcp.nas.sedek.eu/mcp` → `401`.
+- с телефона **на мобильном интернете** (Wi-Fi выключен) открыть `https://tv-mcp.nas.sedek.eu/health` — не
+  должно открыться. Открылось — **стоп**: порт 443 NAS виден снаружи, написать мне.
 
 ## 3. Подключить Tolk
 

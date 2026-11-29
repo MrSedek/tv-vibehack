@@ -429,6 +429,30 @@ test('find falls back to TMDB.api, then Api.search', async () => {
   }
 });
 
+test('find drops person groups and keeps series next to movies', async () => {
+  const r = await rig([]);
+  try {
+    const movies = [];
+    for (let i = 0; i < 10; i++) movies.push({ id: 100 + i, title: 'M' + i, release_date: '2000-01-01' });
+    const tv = [1, 2, 3].map((i) => ({ id: 200 + i, name: 'S' + i, first_air_date: '2010-01-01' }));
+    const people = [{ id: 300, name: 'Person' }];
+    r.Lampa.Api = { sources: { tmdb: { search(params, onComplete) {
+      onComplete([{ type: 'movie', results: movies }, { type: 'person', results: people }, { type: 'tv', results: tv }]);
+    } } } };
+    const res = await r.cmd({ cmd: 'find', query: 'x' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    const ids = res.data.items.map((i) => i.id);
+    assert.equal(ids.length, 10);
+    assert.ok(!ids.includes(300), 'no people');
+    assert.deepEqual(ids.slice(0, 4), [100, 201, 101, 202], 'round-robin keeps each group\'s order');
+    assert.ok([201, 202, 203].every((id) => ids.includes(id)), 'all series present');
+    assert.equal(res.data.items.find((i) => i.id === 201).type, 'tv');
+    assert.equal(res.data.items[0].type, 'movie');
+  } finally {
+    r.stop();
+  }
+});
+
 test('find with nothing found answers ok with no items', async () => {
   const r = await rig([]);
   try {

@@ -299,27 +299,41 @@
     }
 
     // Candidates from whatever TMDB search answers with: a list of cards, {results}, or groups of those
-    // (Lampa's own search returns one group per kind). People and other kinds are dropped.
+    // (Lampa's own search returns one group per kind). Groups of another kind (people) are dropped, and
+    // groups are taken round-robin so that movies cannot crowd the series out of the MAX_FOUND.
     function collectCandidates(res) {
-        var out = [];
-        function add(item, groupType) {
-            if (!item || out.length >= MAX_FOUND || !item.id) return;
-            if (item.media_type && item.media_type !== 'movie' && item.media_type !== 'tv') return;
-            var info = cardInfo(item);
-            out.push({ id: info.id, type: mediaType(item, groupType), title: info.title, original_title: info.original_title, year: info.year });
-        }
+        var buckets = [];
+        function isKind(t) { return t === 'movie' || t === 'tv'; }
         function walk(node, groupType) {
             if (!node) return;
             if (node.length !== undefined && typeof node !== 'string') {
+                var plain = [];
                 for (var i = 0; i < node.length; i++) {
                     if (node[i] && node[i].results) walk(node[i], groupType);
-                    else add(node[i], groupType);
+                    else plain.push(node[i]);
                 }
+                if (plain.length) buckets.push({ type: groupType, items: plain });
             } else if (node.results) {
-                walk(node.results, node.type || node.card_type || groupType);
+                var t = node.type || node.card_type || groupType;
+                if (t && !isKind(t)) return;
+                walk(node.results, t);
             }
         }
         walk(res, null);
+        var out = [];
+        for (var round = 0; out.length < MAX_FOUND; round++) {
+            var any = false;
+            for (var k = 0; k < buckets.length && out.length < MAX_FOUND; k++) {
+                var item = buckets[k].items[round];
+                if (item === undefined) continue;
+                any = true;
+                if (!item || !item.id) continue;
+                if (item.media_type && !isKind(item.media_type)) continue;
+                var info = cardInfo(item);
+                out.push({ id: info.id, type: isKind(item.media_type) ? item.media_type : (isKind(buckets[k].type) ? buckets[k].type : info.type), title: info.title, original_title: info.original_title, year: info.year });
+            }
+            if (!any) break;
+        }
         return out;
     }
 

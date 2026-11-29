@@ -48,6 +48,24 @@ EMPTY_QUERY = "пустой поисковый запрос"
 TEXT_CONTROL_CHARS = "в тексте не должно быть переводов строк и управляющих символов"
 YOUTUBE_ONE_OF = "нужно ровно одно: query или url"
 LAMPA_SELECT_ONE_OF = "нужно ровно одно: text или index"
+LAMPA_PLAY_ONE_OF = "нужно ровно одно: query или card"
+LAMPA_CARD_NEEDS_TYPE = "с card нужен type: movie или tv"
+LAMPA_NO_ONLINE_MOD = "в Lampa нет Online Mod"
+LAMPA_SEASON_DONE = "последняя серия сезона уже досмотрена"
+LAMPA_AMBIGUOUS_SOURCE = "Online Mod нашёл несколько похожих — выберите на экране"
+LAMPA_TIMECODE_AGAIN = "в настройках Lampa стоит «начинать заново» — фильм начат сначала"
+LAMPA_SHELF_NOT_PLAYING = "Lampa открыта, но не заиграла — посмотри на экран"
+LAMPA_CHOOSE_NOTE = "нашлось несколько вариантов: спроси владельца и вызови lampa_play с card и type"
+
+
+def lampa_no_sources(title: str) -> str:
+    return f"Online Mod не нашёл источников для «{title}»"
+
+
+def lampa_nothing_found(query: str) -> str:
+    return f"ничего не нашлось по запросу «{query}»"
+
+
 PRESS_TOO_MANY = "за один вызов — не больше 60 нажатий"
 PRESS_TOO_LONG = "вызов длился дольше минуты — остановился"
 BAD_NOW = "мост прислал непонятное состояние плеера"

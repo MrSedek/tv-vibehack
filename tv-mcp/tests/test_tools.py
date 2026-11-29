@@ -40,6 +40,18 @@ from tvmcp.errors import (
     UNKNOWN_SCREEN,
     YOUTUBE_ONE_OF,
 )
+from tvmcp.errors import (
+    LAMPA_AMBIGUOUS_SOURCE,
+    LAMPA_CARD_NEEDS_TYPE,
+    LAMPA_CHOOSE_NOTE,
+    LAMPA_NO_ONLINE_MOD,
+    LAMPA_PLAY_ONE_OF,
+    LAMPA_SEASON_DONE,
+    LAMPA_SHELF_NOT_PLAYING,
+    LAMPA_TIMECODE_AGAIN,
+    lampa_no_sources,
+    lampa_nothing_found,
+)
 from tvmcp.errors import TvError
 from tvmcp.guard import LampaView
 from tvmcp.remote import RemoteLink
@@ -55,7 +67,7 @@ LAUNCHER = "com.example.launcher"
 TOOL_NAMES = {
     "tv_status", "tv_power", "tv_press", "tv_type", "tv_volume", "tv_apps", "tv_open_app",
     "tv_media", "tv_continue_list", "tv_continue", "youtube", "lampa_search", "lampa_screen",
-    "lampa_select", "lampa_nav",
+    "lampa_select", "lampa_nav", "lampa_play", "lampa_open",
 }
 
 LAMPA_NOW = {
@@ -468,6 +480,8 @@ async def test_everything_offline_fails_fast(tmp_path, monkeypatch):
             ("lampa_screen", "{}"): BRIDGE_OFFLINE,
             ("lampa_select", '{"index": 0}'): STICK_OFFLINE,
             ("lampa_nav", '{"direction": "up"}'): STICK_OFFLINE,
+            ("lampa_play", '{"query": "x"}'): STICK_OFFLINE,
+            ("lampa_open", '{"section": "main"}'): STICK_OFFLINE,
         }
         assert {name for name, _ in expect} | {"tv_status"} == TOOL_NAMES
         for (name, args), text in expect.items():
@@ -619,7 +633,8 @@ async def test_lampa_offline_bridge_opens_nothing(rig):
     remote, bridge, server = rig
     bridge.connected = False
     for tool, args in (("lampa_search", {"query": "x"}), ("lampa_nav", {"direction": "up"}),
-                       ("lampa_select", {"index": 0})):
+                       ("lampa_select", {"index": 0}), ("lampa_play", {"query": "x"}),
+                       ("lampa_open", {"section": "main"})):
         with pytest.raises(ToolError, match=BRIDGE_OFFLINE):
             await server.call_tool(tool, args)
     assert remote.sent == []
@@ -1061,3 +1076,157 @@ async def test_type_takes_ordinary_text(rig):
     remote, _, server = rig
     await call(server, "tv_type", text="Интерстеллар 2014 — «ёж» 🎬")
     assert remote.sent == [("text", "Интерстеллар 2014 — «ёж» 🎬")]
+
+
+# ---- lampa_play, lampa_open, the shelf plays Lampa -------------------------------------------------
+
+DUNE_84 = {"id": 841, "type": "movie", "title": "Дюна", "original_title": "Dune", "year": "1984"}
+DUNE_21 = {"id": 438631, "type": "movie", "title": "Дюна", "original_title": "Dune", "year": "2021"}
+HANNIBAL = {"id": 46952, "type": "tv", "title": "Ганнибал", "original_title": "Hannibal", "year": "2013"}
+
+
+@pytest.fixture
+def lrig(tmp_path, monkeypatch):
+    """Lampa in front and its plugin connected: nothing is opened, calls go straight to the bridge."""
+    monkeypatch.setattr(tv_mod, "LAMPA_PLAYING_WAIT_S", 0.2)
+    monkeypatch.setattr(tv_mod, "SHELF_PLAYING_WAIT_S", 0.2)
+    remote, bridge = FakeRemote(current_app=LAMPA), FakeBridge()
+    bridge.lampa = LampaView(connected=True, settings=False)
+    return remote, bridge, build_server(Tv(make_cfg(tmp_path), remote, bridge))
+
+
+def _find(*items):
+    return {"ok": True, "data": {"items": list(items)}}
+
+
+def _watch_ok(**data):
+    return {"ok": True, "data": {"title": "Ганнибал", "item": "S1 / Серия 2", "resume_s": 61, "timecode": "resume", **data}}
+
+
+async def test_lampa_play_exact_starts_watch(lrig):
+    _, bridge, server = lrig
+    bridge.now = LAMPA_NOW
+    bridge.lampa_replies.extend([_find(HANNIBAL), _watch_ok()])
+    r = await call(server, "lampa_play", query="ганнибал")
+    assert bridge.calls == [
+        ("lampa", "find", {"query": "ганнибал"}),
+        ("lampa", "watch", {"id": 46952, "type": "tv"}),
+    ]
+    assert r == {"playing": "Ганнибал", "item": "S1 / Серия 2", "resumed_from": 61}
+
+
+async def test_lampa_play_watch_uses_long_bridge_timeout(lrig):
+    _, bridge, server = lrig
+    seen = {}
+
+    async def op(name, *, timeout=7.0, **fields):
+        seen[name] = timeout
+        return _find(HANNIBAL) if name == "find" else _watch_ok()
+
+    bridge.lampa_op = op
+    await call(server, "lampa_play", query="Ганнибал")
+    assert seen["watch"] == 32.0 and seen["find"] == 7.0
+
+
+async def test_lampa_play_returns_choices(lrig):
+    _, bridge, server = lrig
+    bridge.lampa_replies.append(_find(DUNE_84, DUNE_21))
+    r = await call(server, "lampa_play", query="Дюна")
+    assert r == {
+        "choose": [
+            {"card": 841, "type": "movie", "title": "Дюна", "year": "1984"},
+            {"card": 438631, "type": "movie", "title": "Дюна", "year": "2021"},
+        ],
+        "note": LAMPA_CHOOSE_NOTE,
+    }
+    assert [c[1] for c in bridge.calls] == ["find"]
+    bridge.lampa_replies.extend([_find(DUNE_84, DUNE_21), _watch_ok(title="Дюна")])
+    await call(server, "lampa_play", query="Дюна", year=2021)  # the year settles it
+    assert bridge.calls[-1] == ("lampa", "watch", {"id": 438631, "type": "movie"})
+
+
+async def test_lampa_play_card_skips_find(lrig):
+    _, bridge, server = lrig
+    bridge.lampa_replies.append(_watch_ok(title="Дюна", item=None, resume_s=None))
+    r = await call(server, "lampa_play", card=438631, type="movie")
+    assert bridge.calls == [("lampa", "watch", {"id": 438631, "type": "movie"})]
+    assert r == {"playing": "Дюна", "item": None, "resumed_from": None}  # Lampa never showed up in now
+
+
+async def test_lampa_play_one_of_and_card_needs_type(lrig):
+    _, bridge, server = lrig
+    for args in ({}, {"query": "a", "card": 1, "type": "tv"}, {"query": "  "}):
+        with pytest.raises(ToolError, match=LAMPA_PLAY_ONE_OF):
+            await server.call_tool("lampa_play", args)
+    with pytest.raises(ToolError, match=LAMPA_CARD_NEEDS_TYPE):
+        await server.call_tool("lampa_play", {"card": 5})
+    with pytest.raises(ToolError):  # pydantic refuses a foreign type
+        await server.call_tool("lampa_play", {"card": 5, "type": "game"})
+    assert bridge.calls == []
+
+
+async def test_lampa_play_maps_plugin_errors(lrig):
+    _, bridge, server = lrig
+    cases = {
+        "no_online_mod": LAMPA_NO_ONLINE_MOD,
+        "no_sources": lampa_no_sources("Ганнибал"),
+        "ambiguous_source": LAMPA_AMBIGUOUS_SOURCE,
+        "season_done": LAMPA_SEASON_DONE,
+    }
+    for code, text in cases.items():
+        bridge.lampa_replies.extend([_find(HANNIBAL), {"ok": False, "error": code}])
+        with pytest.raises(ToolError) as e:
+            await server.call_tool("lampa_play", {"query": "Ганнибал"})
+        assert str(e.value).endswith(text)
+
+
+async def test_lampa_play_timecode_again_note(lrig):
+    _, bridge, server = lrig
+    bridge.lampa_replies.append(_watch_ok(timecode="again", resume_s=None))
+    r = await call(server, "lampa_play", card=1, type="movie")
+    assert r["note"] == LAMPA_TIMECODE_AGAIN
+
+
+async def test_lampa_play_nothing_found(lrig):
+    _, bridge, server = lrig
+    bridge.lampa_replies.append(_find())
+    with pytest.raises(ToolError) as e:
+        await server.call_tool("lampa_play", {"query": "Ыыы"})
+    assert str(e.value).endswith(lampa_nothing_found("Ыыы"))
+
+
+async def test_lampa_open_sections(lrig):
+    _, bridge, server = lrig
+    sections = ["history", "bookmarks", "likes", "later", "main", "movies", "series"]
+    for s in sections:
+        await call(server, "lampa_open", section=s)
+    assert bridge.calls == [("lampa", "open", {"section": s}) for s in sections]
+    with pytest.raises(ToolError):
+        await server.call_tool("lampa_open", {"section": "settings"})
+    assert len(bridge.calls) == len(sections)
+
+
+async def test_continue_lampa_waits_for_playing(lrig):
+    remote, bridge, server = lrig
+    bridge.shelf = [{"key": "tmdb:tv:46952", "app": LAMPA, "title": "Ганнибал"}]
+    asyncio.get_running_loop().call_later(0.05, setattr, bridge, "now", LAMPA_NOW)
+    r = await call(server, "tv_continue", key="tmdb:tv:46952")
+    assert r["playing"] == "Ганнибал" and "note" not in r
+    # Nothing starts: the shelf answer carries the note.
+    bridge.now = {"state": "idle"}
+    r = await call(server, "tv_continue", key="tmdb:tv:46952")
+    assert r["note"] == LAMPA_SHELF_NOT_PLAYING and "playing" not in r
+    # An item of another player is not waited for.
+    bridge.shelf = [{"key": "k9", "app": "com.hdrezka", "title": "X"}]
+    r = await call(server, "tv_continue", key="k9")
+    assert "note" not in r and "playing" not in r
+
+
+async def test_new_lampa_tools_annotations(lrig):
+    _, _, server = lrig
+    tools = {t.name: t for t in await server.list_tools()}
+    for name in ("lampa_play", "lampa_open"):
+        t = tools[name]
+        assert t.annotations.read_only_hint is False and t.annotations.destructive_hint is False
+    assert "play" in tools["lampa_play"].description.lower()
+    assert "lampa_play" in tools["lampa_search"].description

@@ -13,6 +13,7 @@ from urllib.parse import quote
 from pydantic import BaseModel, Field
 
 from .bridge import BridgeClient
+from .choose import choose
 from .config import Config
 from .errors import (
     BAD_NOW,
@@ -20,7 +21,15 @@ from .errors import (
     BAD_SHELF_KEY,
     BRIDGE_OFFLINE,
     EMPTY_QUERY,
+    LAMPA_AMBIGUOUS_SOURCE,
+    LAMPA_CARD_NEEDS_TYPE,
+    LAMPA_CHOOSE_NOTE,
     LAMPA_NOT_IN_FRONT,
+    LAMPA_NO_ONLINE_MOD,
+    LAMPA_PLAY_ONE_OF,
+    LAMPA_SEASON_DONE,
+    LAMPA_SHELF_NOT_PLAYING,
+    LAMPA_TIMECODE_AGAIN,
     LAMPA_PLUGIN_OFFLINE,
     LAMPA_SELECT_ONE_OF,
     LAMPA_SETTINGS,
@@ -38,6 +47,8 @@ from .errors import (
     TV_TURNING_OFF,
     TvError,
     YOUTUBE_ONE_OF,
+    lampa_no_sources,
+    lampa_nothing_found,
 )
 from .guard import LampaView, refusal_for_app, refusal_for_key, refusal_for_text
 from .keys import SETTLE_KEYS, normalize_key
@@ -51,6 +62,9 @@ LAMPA_START_S = 5.0  # how long Lampa may take to come to the front and for its 
 OPEN_SETTLE_S = 3.0  # after opening a link, how long to hold the lock waiting for the new app
 VOLUME_SETTLE_S = 0.3  # for the stick's volume push to arrive after the keys
 CTL_SETTLE_S = 1.0  # after ctl in Lampa, how long to wait for the `now` that shows the command's effect
+LAMPA_WATCH_TIMEOUT_S = 32.0  # the bridge's wait for Lampa's `watch` (Online Mod loads its sources)
+LAMPA_PLAYING_WAIT_S = 15.0  # after `watch`, how long Lampa may take to show up in `now`
+SHELF_PLAYING_WAIT_S = 30.0  # after a Lampa shelf item is opened, the same
 MAX_PRESSES = 60  # key presses in one tv_press call
 PRESS_BUDGET_S = 60.0  # a tv_press call stops pressing after this long
 BRIDGE_PACKAGE = "com.gathin.tvbridge"  # its trampoline may show up first when a tvbridge:// link opens
@@ -453,6 +467,13 @@ class Tv:
             out = {"opened": key, "front_app": front}
             if item.get("title"):
                 out["title"] = item["title"]
+            if item.get("app") == self._cfg.lampa_package:
+                # The bridge's trampoline queues a `watch` for the plugin: wait for the player.
+                now = await self._wait_lampa_playing(SHELF_PLAYING_WAIT_S)
+                if now is None:
+                    out["note"] = LAMPA_SHELF_NOT_PLAYING
+                else:
+                    out["playing"] = now.get("title") or item.get("title")
             return out
 
     async def youtube(self, query: str | None = None, url: str | None = None, play: bool = False) -> dict:
@@ -473,6 +494,85 @@ class Tv:
         if not query.strip():
             raise TvError(EMPTY_QUERY)
         return await self._lampa("search", query=query.strip())
+
+    async def _wait_lampa_playing(self, wait_s: float) -> dict | None:
+        """The bridge's `now` once Lampa is playing, or None when it did not within `wait_s`."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait_s
+        while True:
+            now = self._bridge.now
+            if isinstance(now, dict) and now.get("app") == self._cfg.lampa_package and pick_source(now):
+                return now
+            if loop.time() >= deadline:
+                return None
+            await asyncio.sleep(_LAMPA_POLL_S)
+
+    @staticmethod
+    def _lampa_failure(reply: dict, title: str) -> TvError:
+        code = reply.get("error")
+        data = reply.get("data") if isinstance(reply.get("data"), dict) else {}
+        if code == "no_online_mod":
+            return TvError(LAMPA_NO_ONLINE_MOD)
+        if code == "no_sources":
+            return TvError(lampa_no_sources(data.get("title") or title))
+        if code == "ambiguous_source":
+            return TvError(LAMPA_AMBIGUOUS_SOURCE)
+        if code == "season_done":
+            return TvError(LAMPA_SEASON_DONE)
+        return TvError(f"Lampa ответила ошибкой: {code}")
+
+    async def lampa_play(
+        self,
+        query: str | None = None,
+        card: int | None = None,
+        kind: Literal["movie", "tv"] | None = None,
+        year: int | None = None,
+    ) -> dict:
+        query = query.strip() if query and query.strip() else None
+        if (query is None) == (card is None):
+            raise TvError(LAMPA_PLAY_ONE_OF)
+        title = query or str(card)
+        if card is None:
+            found = await self._lampa("find", query=query)
+            if found.get("ok") is False:
+                raise self._lampa_failure(found, query)
+            data = found.get("data") if isinstance(found.get("data"), dict) else {}
+            items = [i for i in data.get("items") or [] if isinstance(i, dict) and i.get("id") is not None]
+            if not items:
+                raise TvError(lampa_nothing_found(query))
+            picked, options = choose(items, query, year, kind)
+            if picked is None:
+                return {
+                    "choose": [
+                        {"card": i["id"], "type": i.get("type"), "title": i.get("title"), "year": i.get("year")}
+                        for i in options
+                    ],
+                    "note": LAMPA_CHOOSE_NOTE,
+                }
+            card, kind, title = picked["id"], picked.get("type"), picked.get("title") or query
+        elif kind is None:
+            raise TvError(LAMPA_CARD_NEEDS_TYPE)
+        reply = await self._lampa("watch", id=card, type=kind, timeout=LAMPA_WATCH_TIMEOUT_S)
+        if reply.get("ok") is False:
+            raise self._lampa_failure(reply, title)
+        data = reply.get("data") if isinstance(reply.get("data"), dict) else {}
+        now = await self._wait_lampa_playing(LAMPA_PLAYING_WAIT_S)
+        out = {
+            "playing": (now.get("title") if now else None) or data.get("title") or title,
+            "item": data.get("item"),
+            "resumed_from": data.get("resume_s"),
+        }
+        if data.get("timecode") == "again":
+            out["note"] = LAMPA_TIMECODE_AGAIN
+        return out
+
+    async def lampa_open(
+        self, section: Literal["history", "bookmarks", "likes", "later", "main", "movies", "series"]
+    ) -> dict:
+        reply = await self._lampa("open", section=section)
+        if reply.get("ok") is False:
+            raise self._lampa_failure(reply, section)
+        return reply
 
     async def lampa_screen(self) -> dict:
         self._need_bridge()

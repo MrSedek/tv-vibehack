@@ -16,8 +16,10 @@ continue-watching shelf, Lampa). Meant for Docker on a NAS behind a gateway.
 | `tv_volume` | Volume up, down, mute |
 | `tv_apps`, `tv_open_app` | List the TV's apps; open one by package |
 | `tv_media` | Play, pause, seek, skip, next, previous; close Lampa's player |
-| `tv_continue_list`, `tv_continue` | The launcher's continue-watching shelf; reopen an item that is on it. A Lampa item opens its card only when Lampa gave the card's TMDB id, otherwise just Lampa |
+| `tv_continue_list`, `tv_continue` | The launcher's continue-watching shelf; reopen an item that is on it. A Lampa item starts playing through Online Mod, resuming; the answer says what plays |
 | `youtube` | Open a YouTube search or a link |
+| `lampa_play` | Play a movie or series in Lampa through Online Mod, resuming; several matches come back as a choice |
+| `lampa_open` | Open a Lampa section: history, bookmarks, likes, later, main, movies, series |
 | `lampa_search`, `lampa_screen`, `lampa_select`, `lampa_nav` | Search Lampa, read its screen, pick an item, move around |
 
 Safety: system settings, the Play Store and package installers can't be opened, and every key is

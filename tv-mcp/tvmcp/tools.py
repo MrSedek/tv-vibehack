@@ -156,7 +156,8 @@ def build_server(tv: Tv) -> MCPServer:
     @tool(
         "tv_continue",
         "Open an item from the continue-watching shelf by its key; the key must be on the shelf as "
-        "tv_continue_list shows it now.",
+        "tv_continue_list shows it now. A Lampa item starts playing (the answer says what, or notes that "
+        "it did not start).",
     )
     async def tv_continue(
         key: Annotated[str, Field(max_length=512, description="The item's key from tv_continue_list")],
@@ -178,10 +179,37 @@ def build_server(tv: Tv) -> MCPServer:
     @tool(
         "lampa_search",
         "Search in Lampa (the movie and series app); opens Lampa first if it is not in front. Returns "
-        "Lampa's screen as text; then pick a result with lampa_select.",
+        "Lampa's screen as text; then pick a result with lampa_select. Only to show the owner results: to play "
+        "a movie or series use lampa_play.",
     )
     async def lampa_search(query: Annotated[str, Field(max_length=200, description="Title to search for")]) -> Result:
         return await tv.lampa_search(query)
+
+    @tool(
+        "lampa_play",
+        "Use this when the owner asks to play, put on or watch a movie or series in Lampa: it finds the "
+        "title and starts it through Online Mod, resuming where the owner stopped (or the next episode). "
+        "Give exactly one of query (the title; year and type narrow it down) or card with type (a TMDB id "
+        "from an earlier answer). If several titles fit it answers with choose: ask the owner and call "
+        "again with card and type. Opens Lampa first if it is not in front.",
+    )
+    async def lampa_play(
+        query: Annotated[str | None, Field(max_length=200, description="Title to play")] = None,
+        card: Annotated[int | None, Field(ge=1, description="TMDB id from a choose answer")] = None,
+        type: Annotated[Literal["movie", "tv"] | None, Field(description="movie or tv; needed with card")] = None,
+        year: Annotated[int | None, Field(ge=1850, le=2100, description="Release year, with query")] = None,
+    ) -> Result:
+        return await tv.lampa_play(query, card, type, year)
+
+    @tool(
+        "lampa_open",
+        "Open a section of Lampa: history, bookmarks, likes, later (watch later), main, movies or series. "
+        "Opens Lampa first if it is not in front. Returns Lampa's screen.",
+    )
+    async def lampa_open(
+        section: Literal["history", "bookmarks", "likes", "later", "main", "movies", "series"],
+    ) -> Result:
+        return await tv.lampa_open(section)
 
     @tool(
         "lampa_screen",

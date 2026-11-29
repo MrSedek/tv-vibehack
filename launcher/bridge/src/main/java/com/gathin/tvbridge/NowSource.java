@@ -49,6 +49,8 @@ final class NowSource {
     private final KeyPlayers keyPlayers;
     private NowState current = NowState.IDLE;
     private MediaController currentController;
+    /** What Lampa showed at the last recompute, chosen or not; null while it is off. */
+    private NowState lampaNow;
     /** Lampa: when its position was last reported and when it last started or stopped playing. */
     private long lampaReceivedAt, lampaChangedAt;
     private Boolean lampaPlaying;
@@ -70,7 +72,8 @@ final class NowSource {
     void update(List<MediaController> controllers) {
         Set<MediaSession.Token> alive = new HashSet<>();
         for (MediaController c : controllers) {
-            if (ctx.getPackageName().equals(c.getPackageName())) continue; // the bridge's own session
+            // The bridge's own sessions (LampaSession) stay out: Lampa comes from its plugin, see lampa().
+            if (ctx.getPackageName().equals(c.getPackageName())) continue;
             alive.add(c.getSessionToken());
             if (!watched.containsKey(c.getSessionToken())) watched.put(c.getSessionToken(), new Watched(c));
         }
@@ -90,6 +93,7 @@ final class NowSource {
         synchronized (this) {
             current = NowState.IDLE;
             currentController = null;
+            lampaNow = null;
         }
     }
 
@@ -99,6 +103,14 @@ final class NowSource {
 
     synchronized MediaController currentController() {
         return currentController;
+    }
+
+    /**
+     * What the phone is shown for Lampa when Lampa is what it shows, as of the last recompute; null while
+     * Lampa's player is closed or its plugin is quiet. {@link LampaSession} shows the same.
+     */
+    synchronized NowState lampaNow() {
+        return lampaNow;
     }
 
     ArtCache art() {
@@ -133,6 +145,7 @@ final class NowSource {
             before = current;
             current = chosen;
             currentController = owners.get(chosen);
+            lampaNow = lampa;
         }
         if (!chosen.sameExceptPosition(before)) Log.i(TAG, "now " + chosen.state + " " + chosen.app + " " + chosen.title);
         listener.onNowChanged();
@@ -177,7 +190,7 @@ final class NowSource {
             posterId = null;
             if (!poster.isEmpty()) fetchPoster(poster);
         }
-                return LampaNow.from(state, true, ctx.getString(R.string.lampa_package), posterId, lampaReceivedAt, lampaChangedAt);
+        return LampaNow.from(state, true, ctx.getString(R.string.lampa_package), posterId, lampaReceivedAt, lampaChangedAt);
     }
 
     /** One download per poster URL, on its own thread; the result is put in the cache and the state recomputed. */

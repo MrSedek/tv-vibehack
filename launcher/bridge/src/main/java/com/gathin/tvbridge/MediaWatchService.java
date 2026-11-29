@@ -55,6 +55,8 @@ public class MediaWatchService extends NotificationListenerService {
     /** What the Lampa plugin reports and is told; null while the listener is off. */
     private static volatile LampaHub lampaHub;
     private LampaHttp lampaHttp;
+    /** Lampa as a system media session; the hub's callback reads it from any thread. */
+    private volatile LampaSession lampaSession;
     /** The plugin state before the latest change; only touched on the handler. */
     private JSONObject lampaPrevious;
     private final Runnable lampaTick = new Runnable() {
@@ -106,6 +108,9 @@ public class MediaWatchService extends NotificationListenerService {
         if (now != null) now.lampaChanged();
         CompanionServer server = CompanionServer.running();
         if (server != null) server.lampaChanged();
+        // After NowSource: the session shows what NowSource makes of this change.
+        LampaSession session = lampaSession;
+        if (session != null) session.lampaChanged();
     }
 
     /** Files Lampa's snapshots on the shelf; on the handler, which is what keeps the previous state race-free. */
@@ -131,11 +136,17 @@ public class MediaWatchService extends NotificationListenerService {
             return;
         }
         lampaHub = hub;
+        LampaSession session = new LampaSession(this, handler, hub, getString(R.string.lampa_package));
+        session.start();
+        lampaSession = session;
         handler.postDelayed(lampaTick, LAMPA_TICK_MS);
     }
 
     private void stopLampa() {
         handler.removeCallbacks(lampaTick);
+        LampaSession session = lampaSession;
+        lampaSession = null;
+        if (session != null) session.stop();
         lampaHub = null;
         lampaPrevious = null;
         if (lampaHttp != null) lampaHttp.stop();

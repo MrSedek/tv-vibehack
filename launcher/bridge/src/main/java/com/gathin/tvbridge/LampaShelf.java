@@ -5,7 +5,7 @@ import org.json.JSONObject;
 
 /**
  * Lampa on the continue-watching shelf: decides from two successive plugin states when to file a
- * snapshot, and builds the plugin command that reopens an item. Plain Java so it can be unit tested.
+ * snapshot, and builds the plugin command that plays an item. Plain Java so it can be unit tested.
  */
 final class LampaShelf {
 
@@ -29,13 +29,13 @@ final class LampaShelf {
         return null;
     }
 
-    /** The plugin command that opens a shelf item's card; null when the item has no TMDB id. */
-    static JSONObject openCommand(String mediaId) {
+    /** The plugin command that plays a shelf item's title; null when the item has no TMDB id. */
+    static JSONObject watchCommand(String mediaId) {
         if (mediaId == null || !mediaId.startsWith(PREFIX)) return null;
         String[] p = mediaId.substring(PREFIX.length()).split(":", -1);
         if (p.length != 2 || p[0].isEmpty() || !p[1].matches("[0-9]+")) return null;
         try {
-            return new JSONObject().put("cmd", "open_card").put("card", Long.parseLong(p[1])).put("type", p[0]);
+            return new JSONObject().put("cmd", "watch").put("card", Long.parseLong(p[1])).put("type", p[0]);
         } catch (JSONException e) {
             return null;
         }

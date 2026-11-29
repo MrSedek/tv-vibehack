@@ -38,6 +38,8 @@ final class LampaHub {
     }
 
     static final long ANSWER_WAIT_MS = 5_000;
+    /** A "watch" resolves a card, picks a source and starts the player, so it gets longer. */
+    static final long WATCH_WAIT_MS = 30_000;
     /** The plugin counts as connected this long after its last poll ended. */
     static final long CONNECTED_GRACE_MS = 10_000;
     /** A command without an answer id is dropped from the queue after this long. */
@@ -152,6 +154,11 @@ final class LampaHub {
 
     /** Sends a command stamped with an "id" and waits for the plugin's answer. */
     Answer ask(JSONObject command) throws InterruptedException {
+        return ask(command, answerWaitMs);
+    }
+
+    /** As {@link #ask(JSONObject)}, waiting up to {@code waitMs} for the answer. */
+    Answer ask(JSONObject command, long waitMs) throws InterruptedException {
         String id = newId();
         JSONObject stamped = copy(command);
         try {
@@ -165,7 +172,7 @@ final class LampaHub {
             queue.add(new Queued(stamped, clock.elapsedMs()));
             lock.notifyAll();
             try {
-                long end = System.nanoTime() + answerWaitMs * 1_000_000L;
+                long end = System.nanoTime() + waitMs * 1_000_000L;
                 while (!results.containsKey(id)) {
                     long left = end - System.nanoTime();
                     if (left <= 0) break;

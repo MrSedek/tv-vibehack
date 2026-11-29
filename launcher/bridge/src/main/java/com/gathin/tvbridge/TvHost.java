@@ -172,7 +172,7 @@ final class TvHost implements PhoneSession.Host {
         LampaHub hub = MediaWatchService.lampaHub();
         if (hub == null) return new LampaHub.Answer(LampaHub.Outcome.OFFLINE, null);
         try {
-            return hub.ask(command);
+            return "watch".equals(command.optString("cmd")) ? hub.ask(command, LampaHub.WATCH_WAIT_MS) : hub.ask(command);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new LampaHub.Answer(LampaHub.Outcome.TIMEOUT, null);

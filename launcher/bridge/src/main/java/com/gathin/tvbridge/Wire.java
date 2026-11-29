@@ -29,7 +29,9 @@ final class Wire {
     private static final Set<String> WHATS = new HashSet<>(Arrays.asList("apps", "shelf", "art"));
 
     private static final Set<String> LAMPA_OPS = new HashSet<>(Arrays.asList(
-            "search", "open_card", "nav", "select", "screen"));
+            "search", "open_card", "nav", "select", "screen", "find", "watch", "open"));
+    private static final Set<String> SECTIONS = new HashSet<>(Arrays.asList(
+            "history", "bookmarks", "likes", "later", "main", "movies", "series"));
     private static final Set<String> CARD_TYPES = new HashSet<>(Arrays.asList("movie", "tv"));
     private static final Set<String> NAV_DIRS = new HashSet<>(Arrays.asList(
             "up", "down", "left", "right", "enter", "back"));
@@ -43,7 +45,7 @@ final class Wire {
     /** A message from a phone; only the fields of its type are set. */
     static final class Incoming {
         String type, id, name, token, action, what, artId;
-        String op, query, dir, text, cardType;
+        String op, query, dir, text, cardType, section;
         int version;
         /** Of a "select" by position; -1 when the message has none. */
         int index = -1;
@@ -135,9 +137,17 @@ final class Wire {
         if (!LAMPA_OPS.contains(m.op)) throw new BadRequest("unknown op");
         switch (m.op) {
             case "search":
+            case "find":
                 m.query = text(o, "query");
                 break;
+            case "open":
+                m.section = o.optString("section");
+                if (!(o.opt("section") instanceof String) || !SECTIONS.contains(m.section)) {
+                    throw new BadRequest("bad section");
+                }
+                break;
             case "open_card":
+            case "watch":
                 m.cardId = integer(o, "id", 1, MAX_CARD_ID);
                 m.cardType = o.optString("type");
                 if (!CARD_TYPES.contains(m.cardType)) throw new BadRequest("bad type");
@@ -182,9 +192,14 @@ final class Wire {
         JSONObject c = put(new JSONObject(), "cmd", m.op);
         switch (m.op) {
             case "search":
+            case "find":
                 put(c, "query", m.query);
                 break;
+            case "open":
+                put(c, "section", m.section);
+                break;
             case "open_card":
+            case "watch":
                 put(c, "card", m.cardId);
                 put(c, "type", m.cardType);
                 break;
@@ -266,6 +281,7 @@ final class Wire {
         put(o, "ok", result.optBoolean("ok"));
         put(o, "error", result.opt("error"));
         put(o, "screen", result.opt("screen"));
+        put(o, "data", result.opt("data"));
         return o.toString();
     }
 

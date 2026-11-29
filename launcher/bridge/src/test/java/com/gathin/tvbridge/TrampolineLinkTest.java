@@ -47,4 +47,40 @@ public class TrampolineLinkTest {
         assertNull(TrampolineLink.parse("not a uri"));
         assertNull(TrampolineLink.parse(null));
     }
+
+    @Test
+    public void parsesAppWithUrl() {
+        TrampolineLink l = TrampolineLink.parse(
+                "tvbridge://open?app=org.jellyfin.androidtv&url=https%3A%2F%2Fexample.com%2Fv%3Fid%3D1");
+        assertEquals(TrampolineLink.Kind.OPEN_APP_URL, l.kind);
+        assertEquals("org.jellyfin.androidtv", l.value);
+        assertEquals("https://example.com/v?id=1", l.extra);
+        assertEquals("http://example.com/", TrampolineLink.parse("tvbridge://open?app=a.b&url=http%3A%2F%2Fexample.com%2F").extra);
+    }
+
+    @Test
+    public void rejectsAUrlThatIsNotHttp() {
+        assertNull(TrampolineLink.parse("tvbridge://open?app=a.b&url=file%3A%2F%2F%2Fsdcard%2Fx"));
+        assertNull(TrampolineLink.parse("tvbridge://open?app=a.b&url=intent%3A%2F%2Fx"));
+        assertNull(TrampolineLink.parse("tvbridge://open?app=a.b&url=example.com"));
+        assertNull(TrampolineLink.parse("tvbridge://open?app=a.b&url="));
+    }
+
+    @Test
+    public void parsesAppWithSearch() {
+        TrampolineLink l = TrampolineLink.parse("tvbridge://open?app=com.vk.tv&search=%D0%93%D0%B0%D0%BD%D0%BD%D0%B8%D0%B1%D0%B0%D0%BB");
+        assertEquals(TrampolineLink.Kind.OPEN_APP_SEARCH, l.kind);
+        assertEquals("com.vk.tv", l.value);
+        assertEquals("Ганнибал", l.extra);
+    }
+
+    @Test
+    public void rejectsBadSearchOrExtras() {
+        assertNull(TrampolineLink.parse("tvbridge://open?app=a.b&search="));
+        assertNull(TrampolineLink.parse("tvbridge://open?app=a.b&search=" + "x".repeat(201)));
+        assertEquals("x".repeat(200), TrampolineLink.parse("tvbridge://open?app=a.b&search=" + "x".repeat(200)).extra);
+        assertNull(TrampolineLink.parse("tvbridge://open?app=a.b&search=x&url=https%3A%2F%2Fe.com"));
+        assertNull(TrampolineLink.parse("tvbridge://open?app=a.b&other=x"));
+        assertNull(TrampolineLink.parse("tvbridge://open?k=abc&search=x"));
+    }
 }

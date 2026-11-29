@@ -261,4 +261,59 @@ public class WireTest {
     public void closeIsAnAction() throws Exception {
         assertEquals("close", Wire.parse("{\"t\":\"ctl\",\"a\":\"close\"}").action);
     }
+
+    @Test
+    public void lampaFindWatchOpenParse() throws Exception {
+        Wire.Incoming m = Wire.parse("{\"t\":\"lampa\",\"op\":\"find\",\"query\":\"  Dune \"}");
+        JSONObject c = Wire.lampaCommand(m);
+        assertEquals("find", c.getString("cmd"));
+        assertEquals("Dune", c.getString("query"));
+
+        m = Wire.parse("{\"t\":\"lampa\",\"op\":\"watch\",\"id\":1399,\"type\":\"tv\"}");
+        assertEquals(1399L, m.cardId);
+        c = Wire.lampaCommand(m);
+        assertEquals("watch", c.getString("cmd"));
+        assertEquals(1399, c.getLong("card"));
+        assertEquals("tv", c.getString("type"));
+        assertFalse(c.has("id"));
+
+        for (String section : new String[]{"history", "bookmarks", "likes", "later", "main", "movies", "series"}) {
+            m = Wire.parse("{\"t\":\"lampa\",\"op\":\"open\",\"section\":\"" + section + "\"}");
+            c = Wire.lampaCommand(m);
+            assertEquals("open", c.getString("cmd"));
+            assertEquals(section, c.getString("section"));
+        }
+    }
+
+    @Test
+    public void lampaNewOpsRejectBad() throws Exception {
+        String[] bad = {
+                "{\"t\":\"lampa\",\"op\":\"find\",\"query\":\"  \"}",
+                "{\"t\":\"lampa\",\"op\":\"find\"}",
+                "{\"t\":\"lampa\",\"op\":\"watch\",\"id\":0,\"type\":\"movie\"}",
+                "{\"t\":\"lampa\",\"op\":\"watch\",\"id\":5,\"type\":\"show\"}",
+                "{\"t\":\"lampa\",\"op\":\"watch\",\"id\":1.5,\"type\":\"movie\"}",
+                "{\"t\":\"lampa\",\"op\":\"watch\",\"type\":\"movie\"}",
+                "{\"t\":\"lampa\",\"op\":\"open\",\"section\":\"settings\"}",
+                "{\"t\":\"lampa\",\"op\":\"open\",\"section\":5}",
+                "{\"t\":\"lampa\",\"op\":\"open\"}",
+        };
+        for (String line : bad) {
+            try {
+                Wire.parse(line);
+                org.junit.Assert.fail("accepted " + line);
+            } catch (Wire.BadRequest expected) {
+                // rejected as it should be
+            }
+        }
+    }
+
+    @Test
+    public void lampaAnswerPassesData() throws Exception {
+        JSONObject data = new JSONObject().put("results", new org.json.JSONArray().put(
+                new JSONObject().put("id", 1399).put("title", "GoT")));
+        JSONObject o = new JSONObject(Wire.lampa(new JSONObject().put("ok", true).put("data", data)));
+        assertEquals(data.toString(), o.getJSONObject("data").toString());
+        assertFalse(new JSONObject(Wire.lampa(new JSONObject().put("ok", true))).has("data"));
+    }
 }

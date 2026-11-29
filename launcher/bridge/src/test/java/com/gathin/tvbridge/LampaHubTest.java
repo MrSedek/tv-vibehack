@@ -217,4 +217,26 @@ public class LampaHubTest {
         t.start();
         return t;
     }
+
+    @Test
+    public void askWaitsAsLongAsAsked() throws Exception {
+        LampaHub hub = hub();
+        hub.take(0); // connected
+        JSONObject command = new JSONObject().put("cmd", "watch").put("card", 1).put("type", "movie");
+        Thread answerer = new Thread(() -> {
+            try {
+                for (int i = 0; i < 2; i++) {
+                    List<JSONObject> got = hub.take(2_000);
+                    Thread.sleep(100);
+                    hub.putResult(new JSONObject().put("id", got.get(0).getString("id")).put("ok", true));
+                }
+            } catch (Exception ignored) {
+            }
+        });
+        answerer.start();
+        assertEquals(LampaHub.Outcome.TIMEOUT, hub.ask(command, 50).outcome);
+        assertEquals(LampaHub.Outcome.OK, hub.ask(command, 500).outcome);
+        answerer.interrupt();
+        answerer.join();
+    }
 }

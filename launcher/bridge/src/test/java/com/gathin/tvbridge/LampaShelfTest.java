@@ -106,13 +106,13 @@ public class LampaShelfTest {
     }
 
     @Test
-    public void openCommandCarriesTheTmdbIdInCard() throws JSONException {
-        JSONObject c = LampaShelf.openCommand("tmdb:tv:40008");
-        assertEquals("open_card", c.getString("cmd"));
-        assertEquals("40008", c.get("card").toString());
+    public void watchCommandFromMediaId() throws JSONException {
+        JSONObject c = LampaShelf.watchCommand("tmdb:tv:1399");
+        assertEquals("watch", c.getString("cmd"));
+        assertEquals(1399, c.getLong("card"));
         assertEquals("tv", c.getString("type"));
-        assertNull(LampaShelf.openCommand(null));
-        assertNull(LampaShelf.openCommand("abc"));
-        assertNull(LampaShelf.openCommand("tmdb:tv:"));
+        assertNull(LampaShelf.watchCommand(null));
+        assertNull(LampaShelf.watchCommand("abc"));
+        assertNull(LampaShelf.watchCommand("tmdb:tv:"));
     }
 }

@@ -1162,6 +1162,26 @@ async def test_lampa_play_card_skips_find(lrig):
     assert r == {"playing": "Дюна", "item": None, "resumed_from": None, "note": LAMPA_NOT_PLAYING_YET}
 
 
+async def test_lampa_play_card_type_from_last_find(lrig):
+    _, bridge, server = lrig
+    bridge.lampa_replies.append(_find(DUNE_84, DUNE_21))
+    await call(server, "lampa_play", query="Дюна")  # the choose list
+    bridge.lampa_replies.append(_watch_ok(title="Дюна"))
+    await call(server, "lampa_play", card=438631)  # no type: the list knows it
+    assert bridge.calls[-1] == ("lampa", "watch", {"id": 438631, "type": "movie"})
+    with pytest.raises(ToolError, match=LAMPA_CARD_NEEDS_TYPE):
+        await server.call_tool("lampa_play", {"card": 5})  # not in the list
+
+
+async def test_lampa_play_card_type_memory_expires(lrig, monkeypatch):
+    _, bridge, server = lrig
+    monkeypatch.setattr(tv_mod, "LAMPA_FOUND_TTL_S", 0.0)
+    bridge.lampa_replies.append(_find(DUNE_84, DUNE_21))
+    await call(server, "lampa_play", query="Дюна")
+    with pytest.raises(ToolError, match=LAMPA_CARD_NEEDS_TYPE):
+        await server.call_tool("lampa_play", {"card": 438631})
+
+
 async def test_lampa_play_one_of_and_card_needs_type(lrig):
     _, bridge, server = lrig
     for args in ({}, {"query": "a", "card": 1, "type": "tv"}, {"query": "  "}):

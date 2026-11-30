@@ -205,14 +205,15 @@ def build_server(tv: Tv) -> MCPServer:
         "lampa_play",
         "Use this when the owner asks to play, put on or watch a movie or series in Lampa: it finds the "
         "title and starts it through Online Mod, resuming where the owner stopped (or the next episode). "
-        "Give exactly one of query (the title; year and type narrow it down) or card with type (a TMDB id "
-        "from an earlier answer). If several titles fit it answers with choose: ask the owner and call "
-        "again with card and type. Opens Lampa first if it is not in front. If Lampa has not started playing within a few seconds the answer carries a note to look at the screen (joined with the restart-from-the-beginning note when both apply).",
+        "Give exactly one of query (the title; year and type narrow it down) or card (a TMDB id from an "
+        "earlier answer; type is needed unless the card came from the last list). If several titles fit it "
+        "answers with choose: ask the owner, then call again with card (type is optional for a card from "
+        "that list). Opens Lampa first if it is not in front. If Lampa has not started playing within a few seconds the answer carries a note to look at the screen (joined with the restart-from-the-beginning note when both apply).",
     )
     async def lampa_play(
         query: Annotated[str | None, Field(max_length=200, description="Title to play")] = None,
         card: Annotated[int | None, Field(ge=1, le=1_000_000_000, description="TMDB id from a choose answer")] = None,
-        type: Annotated[Literal["movie", "tv"] | None, Field(description="movie or tv; needed with card")] = None,
+        type: Annotated[Literal["movie", "tv"] | None, Field(description="movie or tv; with card, needed unless it came from the last choose list")] = None,
         year: Annotated[int | None, Field(ge=1850, le=2100, description="Release year, with query")] = None,
     ) -> Result:
         return await tv.lampa_play(query, card, type, year)

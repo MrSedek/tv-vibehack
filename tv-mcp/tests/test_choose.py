@@ -46,3 +46,31 @@ def test_choose_no_exact_returns_all():
     picked, options = choose(items, "Дюн")
     assert picked is None and options == items
     assert choose([], "x") == (None, [])
+
+
+def _item(i, title, original="", year="2020"):
+    return {"id": i, "type": "tv", "title": title, "original_title": original, "year": year}
+
+
+def test_choose_single_candidate_plays():
+    only = _item(276161, "Истинное образование", "참교육", "2026")
+    picked, options = choose([only], "истинное образование сериал")
+    assert picked is only
+    assert choose([only], "совсем другое")[0] is only
+
+
+def test_choose_unique_partial_match():
+    true_edu = _item(1, "Истинное образование")
+    other = _item(2, "Ганнибал", "Hannibal")
+    assert choose([true_edu, other], "истинное образование сериал")[0] is true_edu
+    # the query inside one title only
+    assert choose([true_edu, other], "истинное")[0] is true_edu
+    # an exact match beats a partial one (rule a)
+    plain = _item(3, "Образование")
+    assert choose([true_edu, plain], "образование")[0] is plain
+
+
+def test_choose_several_partials_still_ask():
+    a, b, c = _item(1, "Истинное образование"), _item(2, "Образование чувств"), _item(3, "Ганнибал")
+    picked, options = choose([a, b, c], "образование")
+    assert picked is None and options == [a, b]

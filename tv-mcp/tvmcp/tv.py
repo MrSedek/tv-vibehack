@@ -71,6 +71,7 @@ CTL_SETTLE_S = 1.0  # after ctl in Lampa, how long to wait for the `now` that sh
 LAMPA_WATCH_TIMEOUT_S = 32.0  # the bridge's wait for Lampa's `watch` (Online Mod loads its sources)
 LAMPA_PLAYING_WAIT_S = 15.0  # after `watch`, how long Lampa may take to show up in `now`
 SHELF_PLAYING_WAIT_S = 30.0  # after a Lampa shelf item is opened, the same
+LAMPA_FOUND_TTL_S = 600.0  # how long the types from the last `find` stay good for a card without type
 MAX_PRESSES = 60  # key presses in one tv_press call
 PRESS_BUDGET_S = 60.0  # a tv_press call stops pressing after this long
 BRIDGE_PACKAGE = "com.gathin.tvbridge"  # its trampoline may show up first when a tvbridge:// link opens
@@ -108,6 +109,8 @@ class Tv:
         self._cfg, self._remote, self._bridge = cfg, remote, bridge
         # Everything that presses or opens something goes through this lock, one call at a time.
         self._lock = asyncio.Lock()
+        self._found_types: dict[int, str] = {}  # card id -> type, from the last `find`
+        self._found_at = 0.0
         # Something that may change the screen ended the last call: (front app before it, deadline for
         # the app change, deadline for Lampa's plugin state). The next call waits it out before its own
         # guard checks; a call made later pays nothing.
@@ -582,6 +585,8 @@ class Tv:
             items = [i for i in data.get("items") or [] if isinstance(i, dict) and i.get("id") is not None]
             if not items:
                 raise TvError(lampa_nothing_found(query))
+            self._found_types = {i["id"]: i["type"] for i in items if i.get("type") in ("movie", "tv")}
+            self._found_at = time.monotonic()
             picked, options = choose(items, query, year, kind)
             if picked is None:
                 return {
@@ -593,7 +598,10 @@ class Tv:
                 }
             card, kind, title = picked["id"], picked.get("type"), picked.get("title") or query
         elif kind is None:
-            raise TvError(LAMPA_CARD_NEEDS_TYPE)
+            fresh = time.monotonic() - self._found_at < LAMPA_FOUND_TTL_S
+            kind = self._found_types.get(card) if fresh else None
+            if kind is None:
+                raise TvError(LAMPA_CARD_NEEDS_TYPE)
         since = self._bridge.now_at
         reply = await self._lampa("watch", id=card, type=kind, timeout=LAMPA_WATCH_TIMEOUT_S)
         if reply.get("ok") is False:

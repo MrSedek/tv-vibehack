@@ -606,16 +606,56 @@
             .replace(/\s+/g, ' ').replace(/^ | $/g, '');
     }
 
-    // "Title Year / Original": the same year, and the title or the original title of the card.
+    // A similar title's names and year: names are split on "/" and one of them carries the year, as in
+    // "Интерстеллар 2014 / Interstellar" or HDrezka's "Пусть послужит вам уроком / Истинное образование
+    // 2026 / Chamgyoyuk / Teach You a Lesson". Each name counts with and without a trailing year, so
+    // titles ending in a number ("Бегущий по лезвию 2049 2017") still compare; " / "-separated names are
+    // kept whole as well, for titles with a slash of their own ("Fate/Zero").
+    function similarParse(text) {
+        var raw = [];
+        var segments = text.split(/\s+\/\s+/);
+        var i, j;
+        for (i = 0; i < segments.length; i++) {
+            raw.push(segments[i]);
+            var pieces = segments[i].split('/');
+            if (pieces.length > 1) for (j = 0; j < pieces.length; j++) raw.push(pieces[j]);
+        }
+        var names = [];
+        var years = [];
+        for (i = 0; i < raw.length; i++) {
+            var name = raw[i].replace(/^\s+|\s+$/g, '');
+            var m = /^(.*?)[\s,(]*((?:19|20)\d{2})\)?$/.exec(name);
+            if (m) {
+                years.push(parseInt(m[2], 10));
+                names.push(normTitle(m[1]));
+            }
+            names.push(normTitle(name));
+        }
+        if (!years.length) {
+            // no name ends in a year: take one anywhere in the text, off the name it sits in
+            var any = /(?:^|\D)((?:19|20)\d{2})(?!\d)/.exec(text);
+            if (any) {
+                years.push(parseInt(any[1], 10));
+                for (i = 0; i < raw.length; i++) if (raw[i].indexOf(any[1]) !== -1) names.push(normTitle(raw[i].replace(any[1], ' ')));
+            }
+        }
+        return { names: names, years: years };
+    }
+
+    // The year agrees (when both are known), and any of the similar's names is the card's title or
+    // original title.
     function similarMatches(text, info) {
-        var parts = text.split(' / ');
-        var m = /^(.*\S)\s+\(?(\d{4})\)?$/.exec(parts[0]);
-        if (!m || !info.year || parseInt(m[2], 10) !== info.year) return false;
-        var names = [normTitle(info.title), normTitle(info.original_title)];
-        var theirs = [normTitle(m[1])];
-        for (var i = 1; i < parts.length; i++) theirs.push(normTitle(parts[i]));
-        for (var a = 0; a < theirs.length; a++) {
-            for (var b = 0; b < names.length; b++) if (theirs[a] && theirs[a] === names[b]) return true;
+        var parsed = similarParse(text);
+        var i;
+        if (info.year && parsed.years.length) {
+            var sameYear = false;
+            for (i = 0; i < parsed.years.length; i++) if (parsed.years[i] === info.year) sameYear = true;
+            if (!sameYear) return false;
+        }
+        var card = [normTitle(info.title), normTitle(info.original_title)];
+        for (i = 0; i < parsed.names.length; i++) {
+            var name = parsed.names[i];
+            if (name && (name === card[0] || name === card[1])) return true;
         }
         return false;
     }
@@ -742,12 +782,14 @@
                 if (settingsOpen()) return finish(false, 'settings');
                 var i;
                 if (isSimilars(items)) {
-                    // exactly one must be this card; never the first one blindly
+                    // exactly one may be this card, never the first of several blindly; a lone similar is
+                    // pressed as it is: Online Mod already searched for this card
                     var matches = [];
                     for (i = 0; i < items.length; i++) if (similarMatches(itemText(items[i]), info)) matches.push(items[i]);
-                    if (afterSimilar || matches.length !== 1) return finish(false, 'ambiguous_source');
-                    press(matches[0]);
-                    return waitList(deadline, matches[0], function (more, f) {
+                    var similar = matches.length === 1 ? matches[0] : (items.length === 1 ? items[0] : null);
+                    if (afterSimilar || !similar) return finish(false, 'ambiguous_source');
+                    press(similar);
+                    return waitList(deadline, similar, function (more, f) {
                         try {
                             onList(more, f, true);
                         } catch (e) {

@@ -909,7 +909,7 @@ test('watch picks the similar that matches the card', async () => {
   const r = await watchRig(MOVIE, [(rr) => (similars = [
     onlineItem('Наука «Интерстеллар» 2014 / The Science of Interstellar', { focused: true }),
     onlineItem('Интерстеллар 2015 / Interstellar'),
-    onlineItem('ИНТЕРСТЕЛЛАР! 2014 / Interstellar', {
+    onlineItem('Интерстеллар 2014 / Interstellar', {
       onEnter: () => setTimeout(() => { rr.online = voices = [onlineItem(voice('Дубляж'), { focused: true }), onlineItem(voice('Сербин'))]; }, 100),
     }),
   ])]);
@@ -928,8 +928,8 @@ test('watch refuses ambiguous similars', async () => {
   const lists = [
     // two match the card
     () => [onlineItem('Интерстеллар 2014 / Interstellar', { focused: true }), onlineItem('Interstellar 2014 / Интерстеллар')],
-    // none does: never the first one blindly
-    () => [onlineItem('Наука «Интерстеллар» 2014 / The Science of Interstellar', { focused: true })],
+    // none of several does: never the first one blindly
+    () => [onlineItem('Наука «Интерстеллар» 2014 / The Science of Interstellar', { focused: true }), onlineItem('Интерстеллар 2015 / Interstellar')],
   ];
   const shown = [];
   const r = await watchRig(MOVIE, lists.map((make) => () => { const items = make(); shown.push(items); return items; }));
@@ -940,7 +940,64 @@ test('watch refuses ambiguous similars', async () => {
       assert.equal(res.error, 'ambiguous_source');
     }
     assert.equal(shown.length, 2);
-    assert.deepEqual(shown.flat().map((el) => el.events), [[], [], []]);
+    assert.deepEqual(shown.flat().map((el) => el.events), [[], [], [], []]);
+  } finally {
+    r.stop();
+  }
+});
+
+// HDrezka names a title several ways, the year attached to one of them (seen on the stick, TV 276161).
+const LESSON = { id: 276161, name: 'Истинное образование', original_name: '참교육', first_air_date: '2026-01-02', number_of_seasons: 1, source: 'tmdb' };
+const LESSON_SIMILAR = 'Пусть послужит вам уроком / Истинное образование 2026 / Chamgyoyuk / Teach You a Lesson';
+const pressedThen = (rr, next) => () => setTimeout(() => { rr.online = next(); }, 100);
+
+test('watch takes a lone multi-name similar', async () => {
+  let similars;
+  let episodes;
+  const r = await watchRig(LESSON, [(rr) => (similars = [
+    onlineItem(LESSON_SIMILAR, { focused: true, onEnter: pressedThen(rr, () => (episodes = [onlineItem(episode(1, '0 с. из 0 с. / 0%'), { focused: true })])) }),
+  ])]);
+  try {
+    const res = await r.cmd({ cmd: 'watch', id: 276161, type: 'tv' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.data.title, 'Истинное образование');
+    assert.deepEqual(similars[0].events, ['hover:enter']);
+    assert.deepEqual(episodes[0].events, ['hover:enter']);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch picks the multi-name similar that has the card among its names', async () => {
+  let similars;
+  const r = await watchRig(LESSON, [(rr) => (similars = [
+    onlineItem('Учитель на замену / Настоящий учитель 2026 / Chamseuseung / True Teacher', { focused: true }),
+    onlineItem('Пусть послужит вам уроком / Истинное Образование 2026 / Chamgyoyuk / Teach You a Lesson', {
+      onEnter: pressedThen(rr, () => [onlineItem(episode(1, '0 с. из 0 с. / 0%'), { focused: true })]),
+    }),
+  ])]);
+  try {
+    const res = await r.cmd({ cmd: 'watch', id: 276161, type: 'tv' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(similars.map((el) => el.events), [[], ['hover:enter']]);
+  } finally {
+    r.stop();
+  }
+});
+
+// The owner: a lone similar is pressed even when its names do not match; Online Mod searched for this card.
+test('watch takes a lone similar that does not match', async () => {
+  let similars;
+  let voices;
+  const r = await watchRig(MOVIE, [(rr) => (similars = [
+    onlineItem('Наука «Интерстеллар» 2014 / The Science of Interstellar', { focused: true, onEnter: pressedThen(rr, () => (voices = [onlineItem(voice('Дубляж'), { focused: true })])) }),
+  ])]);
+  try {
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.data.item, voice('Дубляж'));
+    assert.deepEqual(similars[0].events, ['hover:enter']);
+    assert.deepEqual(voices[0].events, ['hover:enter']);
   } finally {
     r.stop();
   }

@@ -600,17 +600,27 @@ test('open bookmarks pushes favorite book', async () => {
   }
 });
 
-test('find and open are refused while settings are open', async () => {
+test('open is refused while settings are open', async () => {
+  const r = await rig([], { controller: 'settings' });
+  try {
+    const res = await r.cmd({ cmd: 'open', section: 'history' });
+    assert.equal(res.ok, false);
+    assert.equal(res.error, 'settings');
+    assert.equal(res.screen.settings, true);
+    assert.deepEqual(r.calls, []);
+  } finally {
+    r.stop();
+  }
+});
+
+// find changes nothing on screen, so the settings guard does not apply to it
+test('find answers while settings are open', async () => {
   const r = await rig([], { controller: 'settings' });
   try {
     r.Lampa.Api = { sources: { tmdb: { search(params, onComplete) { r.Lampa.calls.push(['search']); onComplete({ results: [] }); } } } };
-    for (const body of [{ cmd: 'find', query: 'x' }, { cmd: 'open', section: 'history' }]) {
-      const res = await r.cmd(body);
-      assert.equal(res.ok, false);
-      assert.equal(res.error, 'settings');
-      assert.equal(res.screen.settings, true);
-    }
-    assert.deepEqual(r.calls, []);
+    const res = await r.cmd({ cmd: 'find', query: 'x' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(r.calls, [['search']]);
   } finally {
     r.stop();
   }
@@ -988,6 +998,42 @@ test('watch without an id falls back to the card', async () => {
       ['Api.full', { id: 1447, method: 'tv', source: 'tmdb', card: { id: 1447, source: 'tmdb' } }],
       ['Activity.push', { url: '', component: 'full', id: 1447, method: 'tv', card: SHOW, source: 'tmdb' }],
     ]);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch answers once when pressing the matched similar throws', async () => {
+  const r = await watchRig(MOVIE, [(rr) => [
+    onlineItem('Интерстеллар 2014 / Interstellar', {
+      focused: true,
+      onEnter: () => setTimeout(() => { rr.online = [onlineItem(voice('Дубляж'), { focused: true })]; }, 50),
+    }),
+  ]]);
+  try {
+    const focus = r.Lampa.Controller.focus;
+    r.Lampa.Controller.focus = (el) => {
+      if (/Дубляж/.test(el.textContent)) throw new Error('boom');
+      return focus(el);
+    };
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.ok, false, JSON.stringify(res));
+    assert.match(res.error, /boom/);
+  } finally {
+    r.stop();
+  }
+});
+
+// The bridge's translucent trampoline can sit over Lampa for a moment: a shelf watch (no answer id)
+// looks again before giving up silently.
+test('a shelf watch waits out a short loss of focus', async () => {
+  const r = await watchRig(MOVIE, [() => [onlineItem(voice('Дубляж'), { focused: true })]], { focus: false });
+  try {
+    await r.inject({ cmd: 'watch', card: 157336, type: 'movie' });
+    await sleep(500);
+    assert.deepEqual(r.calls, []); // still blocked
+    r.focus = true;
+    await waitFor(() => pushed(r).includes('online_mod'), 'the watch to run once focus is back', 3000);
   } finally {
     r.stop();
   }

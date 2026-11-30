@@ -120,7 +120,7 @@ Commands sent while the player is closed are dropped by the plugin.
 ### Driving Lampa's screens
 
 These commands work on any Lampa screen, not only in the player, and wait for the plugin's answer
-(at most 5 s; the plugin reads the screen 0.4 s after acting so Lampa can redraw):
+(at most 5 s, except `watch`, which waits up to 30 s; the plugin reads the screen 0.4 s after acting so Lampa can redraw):
 
 | Body | Does |
 |---|---|
@@ -128,6 +128,9 @@ These commands work on any Lampa screen, not only in the player, and wait for th
 | `{"cmd": "open_card", "id": 157336, "type": "movie"}` | open a TMDB card (`movie` or `tv`) |
 | `{"cmd": "nav", "dir": "down"}` | `up`, `down`, `left`, `right`, `enter`, `back` |
 | `{"cmd": "select", "text": "Смотреть"}` or `{"cmd": "select", "index": 2}` | focus and press an item of `screen.items`; by text: exact match ignoring case, else the first item containing it |
+| `{"cmd": "find", "query": "Ганнибал"}` | search TMDB through Lampa, answer `data.items` (`id`, `type`, `title`, `year`); changes nothing on screen, so it works even while settings are open |
+| `{"cmd": "watch", "id": 46952, "type": "tv"}` | play the title through Online Mod, resuming (or the next episode); answers `data` with `title`, `item`, `resume_s`, `timecode`. The server waits up to 30 s for the answer (the other commands 5 s); errors: `no_online_mod`, `no_sources`, `ambiguous_source`, `season_done`, `settings` |
+| `{"cmd": "open", "section": "history"}` | open a section: `history`, `bookmarks`, `likes`, `later`, `main`, `movies`, `series` |
 | `{"cmd": "screen"}`, `GET /screen` | just read the screen |
 
 The answer is `{"ok": true, "screen": {...}}`; on failure `{"ok": false, "error": "...", "screen": {...}}`

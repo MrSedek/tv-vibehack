@@ -28,6 +28,7 @@
     var RESUME_MIN_S = 10;       // Lampa resumes only a saved position longer than this
     var CARD_TIMEOUT_MS = 4000;  // fetching the full card; open_card answers within the server's 5 s
     var WATCH_POLL_MS = 200;
+    var SHELF_RECHECK_MS = 2000; // a shelf watch (no answer id) re-checks the settings guard this long
     var FOCUS_WAIT_MS = 1000;    // Online Mod focuses an item right after it draws the list
     var MENU_WAIT_MS = 10000;    // after pressing, a voice or quality menu may still pop up this long
     var MAX_MENUS = 2;
@@ -746,7 +747,13 @@
                     for (i = 0; i < items.length; i++) if (similarMatches(itemText(items[i]), info)) matches.push(items[i]);
                     if (afterSimilar || matches.length !== 1) return finish(false, 'ambiguous_source');
                     press(matches[0]);
-                    return waitList(deadline, matches[0], function (more, f) { onList(more, f, true); });
+                    return waitList(deadline, matches[0], function (more, f) {
+                        try {
+                            onList(more, f, true);
+                        } catch (e) {
+                            finish(false, errorText(e));
+                        }
+                    });
                 }
                 i = focused >= 0 ? focused : onlineModChoice(items, isTv);
                 var p = progressOf(items[i], card, isTv);
@@ -784,10 +791,24 @@
         });
     }
 
+    // A shelf watch has no answer id, so nobody hears a refusal: the bridge's translucent trampoline may
+    // sit over Lampa for a moment (focus gone), so look again for a while before giving up silently.
+    function retryShelfWatch(c) {
+        var until = Date.now() + SHELF_RECHECK_MS;
+        (function tick() {
+            if (!settingsOpen()) return runUi(c);
+            if (Date.now() < until) setTimeout(tick, WATCH_POLL_MS);
+        })();
+    }
+
     function runUi(c) {
         var error = null;
         try {
-            if (settingsOpen() && (c.cmd === 'select' || c.cmd === 'find' || c.cmd === 'open' || c.cmd === 'watch' || (c.cmd === 'nav' && c.dir !== 'back'))) {
+            if (settingsOpen() && (c.cmd === 'select' || c.cmd === 'open' || c.cmd === 'watch' || (c.cmd === 'nav' && c.dir !== 'back'))) {
+                if (c.cmd === 'watch' && !c.id && !c.rechecked) {
+                    c.rechecked = true;
+                    return retryShelfWatch(c);
+                }
                 error = 'settings'; // moving around in the settings could change them
             } else if (c.cmd === 'find') {
                 return runFind(c);

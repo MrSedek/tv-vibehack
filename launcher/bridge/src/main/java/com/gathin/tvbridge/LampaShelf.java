@@ -41,9 +41,20 @@ final class LampaShelf {
         }
     }
 
+    /** The id prefix of a Lampa shelf item that {@code watch} can resume. */
+    static String idPrefix() {
+        return PREFIX;
+    }
+
+    /**
+     * A snapshot without a TMDB card id is not filed: {@code watch} cannot resume it, and the item
+     * keyed by title would sit next to the TMDB one for the same title.
+     */
     private static WatchItem from(JSONObject state, String pkg, long wallNow) {
         NowState now = LampaNow.from(state, true, pkg, null, 0, 0);
         if (now == null) return null;
+        JSONObject cardId = state.optJSONObject("card");
+        if (cardId == null || cardId.optString("id", "").isEmpty() || cardId.optString("type", "").isEmpty()) return null;
         WatchItem w = new WatchItem();
         w.pkg = pkg;
         w.title = now.title;

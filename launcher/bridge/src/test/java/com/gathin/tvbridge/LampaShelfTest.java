@@ -85,15 +85,14 @@ public class LampaShelfTest {
     }
 
     @Test
-    public void withoutACardThereIsNoMediaId() {
+    public void withoutATmdbCardNothingIsFiled() {
         JSONObject before = state(true, true, "Some Film.mkv", 600, null);
         JSONObject after = state(true, false, "Some Film.mkv", 640, null);
-        WatchItem w = LampaShelf.snapshot(before, after, PKG, 1L);
-        assertNotNull(w);
-        assertNull(w.mediaId);
-        assertEquals("Some Film.mkv", w.title);
-        assertNull(w.artUrl);
-        assertFalse(w.keepWhenFinished);
+        assertNull(LampaShelf.snapshot(before, after, PKG, 1L));
+        String noId = "{\"title\":\"Interstellar\",\"type\":\"movie\"}";
+        assertNull(LampaShelf.snapshot(state(true, true, "x", 600, noId), state(true, false, "x", 640, noId), PKG, 1L));
+        // a closed player files the old state: still nothing without a card
+        assertNull(LampaShelf.snapshot(state(true, true, "x", 600, null), state(false, false, null, 0, null), PKG, 1L));
     }
 
     @Test

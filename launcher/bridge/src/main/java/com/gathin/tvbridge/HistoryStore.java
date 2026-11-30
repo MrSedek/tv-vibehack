@@ -46,7 +46,9 @@ final class HistoryStore {
         this.file = new File(ctx.getFilesDir(), "history.json");
         this.artDir = new File(ctx.getFilesDir(), "art");
         history.restore(load());
-        if (history.expire(System.currentTimeMillis())) commit();
+        boolean expired = history.expire(System.currentTimeMillis());
+        boolean dropped = history.dropWithoutIdPrefix(ctx.getString(R.string.lampa_package), LampaShelf.idPrefix());
+        if (expired || dropped) commit();
     }
 
     synchronized List<WatchItem> items() {

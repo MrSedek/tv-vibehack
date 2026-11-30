@@ -204,4 +204,18 @@ public class HistoryTest {
         assertTrue(h.record(item("lampa", "tmdb:movie:2", "Matrix", 7_150_000, 7_200_000, 2)));
         assertTrue(h.items().isEmpty());
     }
+
+    @Test
+    public void dropWithoutIdPrefixKeepsOnlyResumableLampaItems() {
+        History h = new History();
+        h.restore(new java.util.ArrayList<>(java.util.Arrays.asList(
+                item("lampa", "tmdb:movie:157336", "Interstellar", 60_000, 600_000, 3),
+                item("lampa", null, "Interstellar / Dub", 60_000, 600_000, 2),
+                item("yt", "abc", "Cats", 60_000, 600_000, 1))));
+        assertTrue(h.dropWithoutIdPrefix("lampa", "tmdb:"));
+        assertEquals(2, h.items().size());
+        assertEquals("tmdb:movie:157336", h.items().get(0).mediaId);
+        assertEquals("yt", h.items().get(1).pkg);
+        assertFalse(h.dropWithoutIdPrefix("lampa", "tmdb:"));
+    }
 }

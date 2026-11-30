@@ -103,6 +103,23 @@ final class History {
         return true;
     }
 
+    /**
+     * Drops one app's entries whose media id does not start with {@code prefix}. Returns true when any
+     * went (Lampa items filed by title, before the shelf required a TMDB id).
+     */
+    boolean dropWithoutIdPrefix(String pkg, String prefix) {
+        boolean changed = false;
+        for (Iterator<WatchItem> it = items.iterator(); it.hasNext(); ) {
+            WatchItem w = it.next();
+            if (pkg.equals(w.pkg) && (w.mediaId == null || !w.mediaId.startsWith(prefix))) {
+                removedKeys.add(w.key());
+                it.remove();
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     /** Removes an entry by key. Returns true when it was there. */
     boolean remove(String key) {
         int at = indexOf(key);

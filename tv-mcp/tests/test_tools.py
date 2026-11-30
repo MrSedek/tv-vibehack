@@ -1468,3 +1468,8 @@ async def test_server_instructions_say_which_app_for_what(rig):
     assert "lampa_play" in text and "Lampa" in text
     assert "youtube" in text and "SmartTube" in text
     assert "vk_video" in text and "VK" in text and "dictates" in text
+
+
+def test_lampa_start_wait_covers_cold_start():
+    # cold start of Lampa measured at 12-17 s on the stick; a shorter wait breaks lampa_* after a restart
+    assert tv_mod.LAMPA_START_S >= 15.0

@@ -64,7 +64,7 @@ from .youtube import check_link, search_link
 
 log = logging.getLogger(__name__)
 
-LAMPA_START_S = 5.0  # how long Lampa may take to come to the front and for its plugin to check in
+LAMPA_START_S = 20.0  # how long Lampa may take to come to the front and for its plugin to check in (cold start measured at 12-17 s on the stick, 2026-11-30)
 OPEN_SETTLE_S = 3.0  # after opening a link, how long to hold the lock waiting for the new app
 VOLUME_SETTLE_S = 0.3  # for the stick's volume push to arrive after the keys
 CTL_SETTLE_S = 1.0  # after ctl in Lampa, how long to wait for the `now` that shows the command's effect

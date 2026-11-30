@@ -1120,3 +1120,22 @@ test('watch falls back to the printed seconds without a timeline', async () => {
     r.stop();
   }
 });
+
+test('watch makes its card the one a later player start reports', async () => {
+  const A = { id: 1, title: 'Other Film', original_title: 'Other', release_date: '2001-01-01' };
+  const r = await watchRig(MOVIE, [() => [onlineItem(voice('Дубляж'), { focused: true })]]);
+  try {
+    r.Lampa.Listener.send('full', { type: 'complite', data: { movie: A } });
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    r.Lampa.Player.listener.send('start', { title: 'S1 / Серия 7' });
+    const now = await waitFor(async () => {
+      const s = await r.get('/now');
+      return s.card ? s : null;
+    }, 'card');
+    assert.equal(now.card.id, 157336);
+    assert.equal(now.card.title, 'Интерстеллар');
+  } finally {
+    r.stop();
+  }
+});

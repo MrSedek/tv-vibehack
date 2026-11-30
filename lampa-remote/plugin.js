@@ -765,6 +765,8 @@
             try {
                 // "включи X": what plays now stops, or the item would be pressed behind the running player
                 if (state.active) Lampa.Player.close();
+                // Lampa's own card screen is never opened: the player's start takes the card from here
+                lastCard = card;
                 Lampa.Activity.push(onlineModActivity(card));
                 deadline = Date.now() + WATCH_LIST_MS;
                 waitList(deadline, null, function (items, focused) {

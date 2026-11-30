@@ -66,7 +66,9 @@ public class PhoneRegistryTest {
         assertTrue(t.matches("[0-9a-f]{64}"));
         assertTrue(reg.check("p1", t));
         assertFalse(reg.check("p2", t));
-        assertFalse(reg.check("p1", "00" + t.substring(2)));
+        // flip the first character: the forged token always differs, whatever the real one starts with
+        String forged = (t.charAt(0) == '0' ? "1" : "0") + t.substring(1);
+        assertFalse(reg.check("p1", forged));
         assertFalse(reg.check("p1", null));
     }
 

@@ -22,7 +22,7 @@ final class ResumeIntents {
     static Intent forItem(Context ctx, WatchItem w) {
         PackageManager pm = ctx.getPackageManager();
         if (w.pkg.equals(ctx.getString(R.string.lampa_package))) {
-            // Lampa opens a card through its plugin; the trampoline queues that and starts the app.
+            // Lampa plays a title through its plugin (Online Mod); the trampoline queues that and starts the app.
             return new Intent(Intent.ACTION_VIEW, Uri.parse("tvbridge://open?k=" + Uri.encode(w.key())))
                     .setPackage(ctx.getPackageName());
         }

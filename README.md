@@ -123,7 +123,7 @@ What each gives, as tested on a Xiaomi TV Stick 4K:
 | SmartTube | Title, channel, thumbnail, progress | Reopens the video at the saved second |
 | VK Video | Progress only; its banner stands in for the thumbnail | Opens VK, which shows its own "continue" row |
 | Jellyfin | Films and episodes from the server's Resume and Next up lists, with artwork and progress from every device | Opens the item's page in the Jellyfin app |
-| Lampa | The title and episode Lampa reports; a finished episode keeps the series on the shelf | Opens the card in Lampa when Lampa gave the card's TMDB id, otherwise just Lampa (see [Lampa in the bridge](#lampa-in-the-bridge)) |
+| Lampa | The title and episode Lampa reports; a finished episode keeps the series on the shelf | Plays the title through Lampa's Online Mod, resuming, when Lampa gave the card's TMDB id (bridge 1.5); without Online Mod it opens the card, and without an id just Lampa (see [Lampa in the bridge](#lampa-in-the-bridge)) |
 | HDrezka (AstroApps) | Nothing: no media session at all (the phone still shows and drives it, see below) | — |
 
 **Jellyfin** needs the server address and an API key (Dashboard → API Keys), handed to the bridge
@@ -141,7 +141,7 @@ empty `jellyfin_url`. Any other player that doesn't report what it plays can't a
 
 [Lampa](https://github.com/yumata/lampa-source) publishes nothing to Android's media session, so the
 bridge learns about it from the plugin in [`lampa-remote/plugin.js`](lampa-remote/plugin.js). The
-bridge (1.4) serves that plugin itself, on `127.0.0.1:8765` (the TV's loopback only; nothing on the
+bridge (1.5) serves that plugin itself, on `127.0.0.1:8765` (the TV's loopback only; nothing on the
 network can reach it, and no server on a NAS is needed). In Lampa: Settings → Extensions → Add
 plugin →
 
@@ -151,8 +151,8 @@ http://127.0.0.1:8765/plugin.js
 
 Lampa then shows up as "now playing" for the phone companion: the Now Bar card has the title,
 episode and progress, pause, ±10 s and next/previous episode. It stays on the continue-watching
-shelf too: a finished series episode keeps the series, and selecting it opens the card in Lampa
-(when Lampa gave the card's TMDB id; otherwise it just opens Lampa).
+shelf too: a finished series episode keeps the series, and selecting it plays the title through Online Mod
+(when Lampa gave the card's TMDB id; without Online Mod it opens the card, otherwise just Lampa).
 The bridge also answers Lampa commands over its TLS protocol (`lampa`, `lampa_state`; `ctl close`
 closes the player), which is what [tv-mcp](#mcp-server) uses. `lampa_state` says `settings` while
 Lampa's settings are open and while its page has no focus, as when a long Back opens the menu of

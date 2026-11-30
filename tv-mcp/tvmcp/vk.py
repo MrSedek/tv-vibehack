@@ -1,17 +1,14 @@
 """Safe VK Video links."""
 
-from urllib.parse import quote, urlparse, urlunparse
+from urllib.parse import urlparse, urlunparse
 
 from .errors import VK_ONLY_LINKS, TvError
 
 VK_HOSTS = {"vk.com", "www.vk.com", "m.vk.com", "vkvideo.ru", "www.vkvideo.ru"}
 
 
-def search_link(query: str) -> str:
-    q = query.strip()
-    if not q:
-        raise TvError("пустой поисковый запрос")
-    return f"https://vk.com/video?q={quote(q, safe='')}"
+# VK's own scheme: opens the search screen with an empty field (VK takes no text from outside).
+SEARCH_SCREEN = "vkvideo://video/search"
 
 
 def check_link(url: str) -> str:

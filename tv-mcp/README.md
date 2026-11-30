@@ -18,7 +18,7 @@ continue-watching shelf, Lampa). Meant for Docker on a NAS behind a gateway.
 | `tv_media` | Play, pause, seek, skip, next, previous; close Lampa's player |
 | `tv_continue_list`, `tv_continue` | The launcher's continue-watching shelf; reopen an item that is on it. A Lampa item starts playing through Online Mod, resuming; the answer says what plays |
 | `youtube` | Open a YouTube search or a link in SmartTube beta |
-| `vk_video` | Search VK Video or open a `vk.com/video` / `vkvideo.ru/video` link in the VK app |
+| `vk_video` | Open a `vk.com/video` / `vkvideo.ru/video` link in the VK app, or (with `query`) VK's search screen: VK takes no text from outside, so the owner dictates the query with the microphone button or types it with the remote |
 | `lampa_play` | Play a movie or series in Lampa through Online Mod, resuming; several matches come back as a choice |
 | `lampa_open` | Open a Lampa section: history, bookmarks, likes, later, main, movies, series |
 | `lampa_search`, `lampa_screen`, `lampa_select`, `lampa_nav` | Search Lampa, read its screen, pick an item, move around |
@@ -40,8 +40,9 @@ already off, because Power would wake it.
 
 The server tells the AI three rules: a movie or series plays in Lampa (`lampa_play`); anything about
 YouTube (search, a link, play) goes to `youtube`, which opens in SmartTube beta; anything about VK Video
-or VK goes to `vk_video`. `youtube` and `vk_video` open their links in `YOUTUBE_APP` / `VK_APP` through
-the bridge's trampoline forms (`tvbridge://open?app=…&url=…` and `…&search=…`), which need bridge 1.5.
+or VK goes to `vk_video` (VK search needs the owner to dictate). `youtube` and `vk_video` open their links in
+`YOUTUBE_APP` / `VK_APP` through the bridge's trampoline form (`tvbridge://open?app=…&url=…`), which needs
+bridge 1.5. VK's search screen opens through VK's own scheme `vkvideo://video/search`, no package needed.
 When the bridge is not connected, or the variable is `none`/`off`, the plain link
 opens instead, in whatever app handles it. A blank environment variable counts as unset: the default applies.
 
@@ -133,7 +134,6 @@ Environment variables:
 | `YOUTUBE_LINK_STYLE` | `https` | `https` or `scheme` |
 | `YOUTUBE_APP` | `org.smarttube.beta` | Package `youtube` opens links in (through the bridge); `none` or `off` opens the plain link, e.g. before bridge 1.5 is deployed |
 | `VK_APP` | `com.vk.tv` | Package `vk_video` opens links in (through the bridge); `none` or `off` opens the plain link |
-| `VK_SEARCH` | `link` | `link`: search as `https://vk.com/video?q=…`; `search`: as the app's own search intent |
 | `APP_SETTLE_TIMEOUT_S` | `2.8` | Wait for the screen to settle after a key, 0 to 5 |
 | `HOST` | `0.0.0.0` | Listen address |
 | `PORT` | `8000` | Listen port (the health check follows it) |

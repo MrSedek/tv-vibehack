@@ -24,8 +24,6 @@ LAMPA_SETTLE_S = 1.5
 YOUTUBE_STYLES = ("https", "scheme")
 YOUTUBE_APP = "org.smarttube.beta"
 VK_APP = "com.vk.tv"
-VK_SEARCH = "link"
-VK_SEARCH_MODES = ("link", "search")
 
 
 @dataclass(frozen=True)
@@ -39,7 +37,6 @@ class Config:
     youtube_link_style: str
     youtube_app: str  # "" opens YouTube as a plain link
     vk_app: str  # "" opens VK Video as a plain link
-    vk_search: str
     app_settle_timeout_s: float
     lampa_settle_s: float
     host: str
@@ -76,9 +73,6 @@ def load_config(env: Mapping[str, str], *, need_token: bool) -> Config:
     style = _get(env, "YOUTUBE_LINK_STYLE", YOUTUBE_LINK_STYLE)
     if style not in YOUTUBE_STYLES:
         raise TvError("YOUTUBE_LINK_STYLE должен быть https или scheme")
-    vk_search = _get(env, "VK_SEARCH", VK_SEARCH)
-    if vk_search not in VK_SEARCH_MODES:
-        raise TvError("VK_SEARCH должен быть link или search")
     packages = frozenset(
         p.strip()
         for p in _get(env, "FORBIDDEN_PACKAGES", FORBIDDEN_PACKAGES).split(",")
@@ -100,7 +94,6 @@ def load_config(env: Mapping[str, str], *, need_token: bool) -> Config:
         youtube_link_style=style,
         youtube_app=_app(env, "YOUTUBE_APP", YOUTUBE_APP),
         vk_app=_app(env, "VK_APP", VK_APP),
-        vk_search=vk_search,
         app_settle_timeout_s=settle,
         lampa_settle_s=LAMPA_SETTLE_S,
         host=_get(env, "HOST", "0.0.0.0"),

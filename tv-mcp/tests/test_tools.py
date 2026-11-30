@@ -39,6 +39,7 @@ from tvmcp.errors import (
     TV_ON_NOTE,
     UNKNOWN_SCREEN,
     VK_ONE_OF,
+    VK_SEARCH_OPENED,
     VK_ONLY_LINKS,
     YOUTUBE_ONE_OF,
 )
@@ -1335,42 +1336,23 @@ async def test_vk_video_link_opens_in_vk_app(rig):
     assert remote.sent[0][1].startswith(f"tvbridge://open?app={VK_PKG}&url=https%3A%2F%2Fvkvideo.ru%2Fvideo")
 
 
-async def test_vk_video_search_link(rig):
+async def test_vk_video_query_opens_the_search_screen(rig):
     remote, _, server = rig
-    await call(server, "vk_video", query="котики & собаки")
-    assert remote.sent == [
-        (
-            "link",
-            f"tvbridge://open?app={VK_PKG}&url="
-            "https%3A%2F%2Fvk.com%2Fvideo%3Fq%3D%25D0%25BA%25D0%25BE%25D1%2582%25D0%25B8%25D0%25BA%25D0%25B8"
-            "%2520%2526%2520%25D1%2581%25D0%25BE%25D0%25B1%25D0%25B0%25D0%25BA%25D0%25B8",
-        )
-    ]
-
-
-async def test_vk_video_search_intent(tmp_path):
-    remote = FakeRemote()
-    server = build_server(Tv(make_cfg(tmp_path, vk_search="search"), remote, FakeBridge()))
-    await call(server, "vk_video", query="котики & собаки")
-    assert remote.sent == [
-        (
-            "link",
-            f"tvbridge://open?app={VK_PKG}&search="
-            "%D0%BA%D0%BE%D1%82%D0%B8%D0%BA%D0%B8%20%26%20%D1%81%D0%BE%D0%B1%D0%B0%D0%BA%D0%B8",
-        )
-    ]
+    out = await call(server, "vk_video", query="котики & собаки")
+    assert remote.sent == [("link", "vkvideo://video/search")]
+    assert out["note"] == VK_SEARCH_OPENED
+    assert "микрофона" in out["note"]
 
 
 async def test_vk_video_without_bridge_or_app_uses_plain_link(tmp_path):
     for cfg_over, bridge in (({}, FakeBridge(connected=False)), ({"vk_app": ""}, FakeBridge())):
-        for mode in ("link", "search"):
-            remote = FakeRemote()
-            server = build_server(Tv(make_cfg(tmp_path, vk_search=mode, **cfg_over), remote, bridge))
-            await call(server, "vk_video", query="cats")
-            assert remote.sent == [("link", "https://vk.com/video?q=cats")]
-            remote.sent.clear()
-            await call(server, "vk_video", url="https://vk.com/video-1_2")
-            assert remote.sent == [("link", "https://vk.com/video-1_2")]
+        remote = FakeRemote()
+        server = build_server(Tv(make_cfg(tmp_path, **cfg_over), remote, bridge))
+        await call(server, "vk_video", query="cats")
+        assert remote.sent == [("link", "vkvideo://video/search")]
+        remote.sent.clear()
+        await call(server, "vk_video", url="https://vk.com/video-1_2")
+        assert remote.sent == [("link", "https://vk.com/video-1_2")]
 
 
 async def test_vk_video_one_of(rig):
@@ -1385,6 +1367,7 @@ async def test_vk_video_description_and_annotations(rig):
     _, _, server = rig
     tool = next(t for t in await server.list_tools() if t.name == "vk_video")
     assert "VK Video" in tool.description and "VK" in tool.description
+    assert "dictates" in tool.description
     assert tool.annotations.read_only_hint is False and tool.annotations.destructive_hint is False
     yt = next(t for t in await server.list_tools() if t.name == "youtube")
     assert "SmartTube" in yt.description
@@ -1395,4 +1378,4 @@ async def test_server_instructions_say_which_app_for_what(rig):
     text = server.instructions
     assert "lampa_play" in text and "Lampa" in text
     assert "youtube" in text and "SmartTube" in text
-    assert "vk_video" in text and "VK" in text
+    assert "vk_video" in text and "VK" in text and "dictates" in text

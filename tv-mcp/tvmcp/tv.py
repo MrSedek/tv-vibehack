@@ -47,6 +47,7 @@ from .errors import (
     TV_TURNING_OFF,
     TvError,
     VK_ONE_OF,
+    VK_SEARCH_OPENED,
     YOUTUBE_ONE_OF,
     lampa_no_sources,
     lampa_nothing_found,
@@ -496,14 +497,12 @@ class Tv:
         url = url if url and url.strip() else None
         if (query is None) == (url is None):
             raise TvError(VK_ONE_OF)
-        app = self._cfg.vk_app
         if query is not None:
-            link = vk.search_link(query)
-            if self._cfg.vk_search == "search" and app and self._bridge.connected:
-                return await self._open_trampoline(f"tvbridge://open?app={quote(app, safe='')}&search={quote(query.strip(), safe='')}")
-        else:
-            link = vk.check_link(url.strip())
-        return await self._open_in_app(app, link)
+            # VK takes no query from outside: open its search screen, the owner dictates the query.
+            out = await self._open_trampoline(vk.SEARCH_SCREEN)
+            out["note"] = VK_SEARCH_OPENED
+            return out
+        return await self._open_in_app(self._cfg.vk_app, vk.check_link(url.strip()))
 
     async def _open_in_app(self, app: str, link: str) -> dict:
         """Open a link in `app` through the bridge's trampoline; without the bridge or an app, as a plain link."""

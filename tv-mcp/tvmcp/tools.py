@@ -15,7 +15,7 @@ INSTRUCTIONS = (
     "Controls the living-room TV through an Android TV stick. Call tv_status first. "
     "Which app for what: to play a movie or series use Lampa (lampa_play); anything about YouTube "
     "(search, a link, play) goes to youtube, which opens in SmartTube beta; anything about VK Video or VK "
-    "goes to vk_video. Use these tools instead of pressing keys. "
+    "goes to vk_video (VK search cannot take a query: the owner dictates it). Use these tools instead of pressing keys. "
     "System settings and the app store are off limits: the owner opens them with the remote. "
     "Errors and refusals come in Russian; pass them on to the user."
 )
@@ -182,11 +182,12 @@ def build_server(tv: Tv) -> MCPServer:
     @tool(
         "vk_video",
         "Use this for anything about VK Video or VK: opens it on the stick in the VK app. Give exactly one of "
-        "query (search VK Video) or url (a vk.com/video or vkvideo.ru/video link). Only VK Video links can "
-        "be opened.",
+        "query (opens VK's search screen: VK takes no text from outside, so the owner dictates the query with the "
+        "microphone button or types it with the remote) or url (a vk.com/video or vkvideo.ru/video link, "
+        "opened directly). Only VK Video links can be opened.",
     )
     async def vk_video(
-        query: Annotated[str | None, Field(max_length=200, description="What to search for")] = None,
+        query: Annotated[str | None, Field(max_length=200, description="Only opens VK's search screen; the owner enters the query")] = None,
         url: Annotated[str | None, Field(max_length=2048, description="A vk.com/video or vkvideo.ru/video link")] = None,
     ) -> Result:
         return await tv.vk_video(query, url)

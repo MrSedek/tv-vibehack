@@ -82,13 +82,12 @@ def test_settle_timeout_up_to_five_seconds():
 
 def test_app_defaults_and_overrides():
     c = load_config(BASE, need_token=True)
-    assert (c.youtube_app, c.vk_app, c.vk_search) == ("org.smarttube.beta", "com.vk.tv", "link")
-    c = load_config({**BASE, "YOUTUBE_APP": "a.b", "VK_APP": "c.d", "VK_SEARCH": "search"}, need_token=True)
-    assert (c.youtube_app, c.vk_app, c.vk_search) == ("a.b", "c.d", "search")
-    c = load_config({**BASE, "YOUTUBE_APP": " ", "VK_APP": "", "VK_SEARCH": " "}, need_token=True)
-    assert (c.youtube_app, c.vk_app, c.vk_search) == ("org.smarttube.beta", "com.vk.tv", "link")
-    with pytest.raises(TvError, match="VK_SEARCH"):
-        load_config({**BASE, "VK_SEARCH": "x"}, need_token=True)
+    assert (c.youtube_app, c.vk_app) == ("org.smarttube.beta", "com.vk.tv")
+    c = load_config({**BASE, "YOUTUBE_APP": "a.b", "VK_APP": "c.d"}, need_token=True)
+    assert (c.youtube_app, c.vk_app) == ("a.b", "c.d")
+    c = load_config({**BASE, "YOUTUBE_APP": " ", "VK_APP": ""}, need_token=True)
+    assert (c.youtube_app, c.vk_app) == ("org.smarttube.beta", "com.vk.tv")
+    assert not hasattr(c, "vk_search")
 
 
 def test_app_none_or_off_means_plain_link():

@@ -16,21 +16,20 @@ Python file with no dependencies; run it on anything that stays on: a NAS, a Ras
 
 ## On a stick with the bridge: no server needed
 
-The launcher's bridge app ([`launcher/bridge`](../launcher/bridge/)) speaks the same protocol on
-the stick itself, on loopback only. Add the plugin in Lampa as
+The launcher's bridge app ([`launcher/bridge`](../launcher/bridge/), 1.4) speaks the same protocol
+on the stick itself, on the TV's loopback only (`127.0.0.1:8765`; nothing on the network reaches
+it). Add the plugin in Lampa as
 
 ```
 http://127.0.0.1:8765/plugin.js
 ```
 
-(remove a NAS plugin URL if you had one: only the first plugin loaded runs). The bridge then
-publishes what Lampa plays as a media session that stands for Lampa, so the phone companion's Now
-Bar card, the Google TV app and Android itself see the title, episode and progress, and their
-pause, seek and next/previous episode reach Lampa's player through the plugin. Port and app are in
-the bridge's [`config.xml`](../launcher/bridge/src/main/res/values/config.xml) (`lampa_port`,
-`lampa_package`); `lampa_lan` also opens the port to the home network for curl and the phone page
-below. The plugin and the phone page live in [`web/`](web/), which the bridge packs as its assets
-and `server.py` serves from disk, so both always hand out the same plugin.
+and remove a NAS plugin URL if you had one. The bridge serves the same `plugin.js` from this folder
+(it packs it at build time), shows what Lampa plays on the phone companion and the
+continue-watching shelf, and stands in for Lampa as a system media session while Lampa is in
+front, so Android's media panels see the title, episode and progress and their controls reach
+Lampa's player through the plugin. The phone page and the HTTP API below belong to this Python
+server; the bridge has no LAN port. See the root README, "Lampa in the bridge".
 
 ## Run the server
 
@@ -80,7 +79,7 @@ Open `http://<server-ip>:8765/` on a phone: title, episode, progress bar (tap to
   "playing": true,
   "title": "S1 / Серия 2",
   "display": "Ганнибал — S1 / Серия 2",
-  "card": {"id": 40008, "title": "Ганнибал", "original_title": "Hannibal", "year": 2013, "type": "tv"},
+  "card": {"id": 40008, "title": "Ганнибал", "original_title": "Hannibal", "year": 2013, "type": "tv", "poster": "https://image.tmdb.org/t/p/w300/abc.jpg"},
   "season": 1,
   "episode": 2,
   "current": 754.2,
@@ -118,6 +117,42 @@ curl -s -X POST 'http://192.168.1.10:8765/cmd?cmd=rewind&value=-30'
 
 Commands sent while the player is closed are dropped by the plugin.
 
+### Driving Lampa's screens
+
+These commands work on any Lampa screen, not only in the player, and wait for the plugin's answer
+(at most 5 s, except `watch`, which waits up to 30 s; the plugin reads the screen 0.4 s after acting so Lampa can redraw):
+
+| Body | Does |
+|---|---|
+| `{"cmd": "search", "query": "Интерстеллар"}` | open Lampa's search with this text |
+| `{"cmd": "open_card", "id": 157336, "type": "movie"}` | open a TMDB card (`movie` or `tv`) |
+| `{"cmd": "nav", "dir": "down"}` | `up`, `down`, `left`, `right`, `enter`, `back` |
+| `{"cmd": "select", "text": "Смотреть"}` or `{"cmd": "select", "index": 2}` | focus and press an item of `screen.items`; by text: exact match ignoring case, else the first item containing it |
+| `{"cmd": "find", "query": "Ганнибал"}` | search TMDB through Lampa, answer `data.items` (`id`, `type`, `title`, `year`); changes nothing on screen, so it works even while settings are open |
+| `{"cmd": "watch", "id": 46952, "type": "tv"}` | play the title through Online Mod, resuming (or the next episode); answers `data` with `title`, `item`, `resume_s`, `timecode`. The server waits up to 30 s for the answer (the other commands 5 s); errors: `no_online_mod`, `no_sources`, `ambiguous_source`, `season_done`, `settings` |
+| `{"cmd": "open", "section": "history"}` | open a section: `history`, `bookmarks`, `likes`, `later`, `main`, `movies`, `series` |
+| `{"cmd": "screen"}`, `GET /screen` | just read the screen |
+
+The answer is `{"ok": true, "screen": {...}}`; on failure `{"ok": false, "error": "...", "screen": {...}}`
+with `error` `"settings"`, `"not found"` or the text of a Lampa exception. `409` means the plugin
+is not polling, `504` that it did not answer within 5 s.
+
+```json
+{
+  "activity": "full", "title": "Интерстеллар", "controller": "content",
+  "settings": false, "player": false, "focused": "Смотреть",
+  "items": [{"i": 0, "text": "Смотреть", "focused": true}, {"i": 1, "text": "Трейлеры", "focused": false}]
+}
+```
+
+`items` are Lampa's selectable elements that are on screen, in document order, at most 50, text
+trimmed to 80 characters. `settings` is true while Lampa's settings are open (the plugin guesses
+this from the active controller's name) and while the page has no focus, which is what happens when
+a long Back opens the menu of Lampa's Android shell over it (change Lampa's address, backup and
+restore...); `nav` (except `back`) and `select` are then refused with
+`"settings"` so a remote cannot change settings by accident. `GET /now` carries the same
+`settings` flag, and `card.poster` is the card's poster URL (`null` when Lampa has none).
+
 No authentication: anyone on your Wi-Fi can use it. Don't forward the port to the internet.
 
 ## Tests
@@ -126,10 +161,6 @@ No authentication: anyone on your Wi-Fi can use it. Don't forward the port to th
 python3 -m unittest discover -s lampa-remote/tests
 node --test lampa-remote/tests/test_plugin.mjs
 ```
-
-The bridge's side is in its unit tests (`LampaHttpServerTest`, `LampaNowTest`, run with the
-bridge's other tests). `LAMPA_REMOTE_URL=http://127.0.0.1:<port>` points the Node test at a server
-that is already running, such as the bridge's `LampaHttpServer` started off the TV.
 
 The Node test runs the real server and the real plugin inside a fake Lampa, so it covers the
 protocol end to end, but not Lampa itself: the Lampa calls the plugin relies on

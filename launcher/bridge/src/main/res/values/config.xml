@@ -7,6 +7,9 @@
 <resources>
     <string name="app_name" translatable="false">Home Bridge</string>
 
+    <!-- Lampa on the stick: its plugin reports what plays, see LampaNow. -->
+    <string name="lampa_package" translatable="false">top.rootu.lampa</string>
+
     <string-array name="watched_apps">
         <item>org.smarttube.beta</item>
         <item>com.teamsmart.videomanager.tv</item>
@@ -21,16 +24,6 @@
     <string-array name="key_players">
         <item>ru.astroapps.hdrezka</item>
     </string-array>
-
-    <!--
-      lampa-remote (lampa-remote/README.md): Lampa's plugin, added in Lampa as
-      http://127.0.0.1:8765/plugin.js, reports what plays to the bridge here, and the bridge shows it as
-      Lampa's media session (phone companion, Google TV app) and runs the controls in Lampa. 0 turns it off.
-      lampa_lan also listens on the home network, for curl or the phone page; it has no password.
-    -->
-    <integer name="lampa_port">8765</integer>
-    <bool name="lampa_lan">false</bool>
-    <string name="lampa_package" translatable="false">top.rootu.lampa</string>
 
     <!-- SmartTube builds: resumed by opening youtube.com/watch?v=<id>&t=<seconds>s in the same app. -->
     <string-array name="youtube_apps">

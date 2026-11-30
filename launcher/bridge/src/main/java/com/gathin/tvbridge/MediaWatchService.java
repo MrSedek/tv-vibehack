@@ -13,6 +13,12 @@ import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
 import android.util.Log;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -46,6 +52,28 @@ public class MediaWatchService extends NotificationListenerService {
         return nowSource;
     }
 
+    /** What the Lampa plugin reports and is told; null while the listener is off. */
+    private static volatile LampaHub lampaHub;
+    private LampaHttp lampaHttp;
+    /** Lampa as a system media session; the hub's callback reads it from any thread. */
+    private volatile LampaSession lampaSession;
+    /** The plugin state before the latest change; only touched on the handler. */
+    private JSONObject lampaPrevious;
+    private final Runnable lampaTick = new Runnable() {
+        @Override
+        public void run() {
+            LampaHub hub = lampaHub;
+            if (hub == null) return;
+            hub.tick();
+            handler.postDelayed(this, LAMPA_TICK_MS);
+        }
+    };
+    private static final long LAMPA_TICK_MS = 5_000;
+
+    static LampaHub lampaHub() {
+        return lampaHub;
+    }
+
     @Override
     public void onListenerConnected() {
         watched = new HashSet<>(Arrays.asList(getResources().getStringArray(R.array.watched_apps)));
@@ -66,7 +94,63 @@ public class MediaWatchService extends NotificationListenerService {
         }
         JellyfinSync.get(this).start();
         if (CompanionServer.enabled(this)) CompanionServer.start(this, nowSource);
-        LampaRemote.start(this, handler);
+        startLampa();
+    }
+
+    /** The hub's change callback; runs on any thread. */
+    private void lampaChanged() {
+        LampaHub hub = lampaHub;
+        if (hub != null) {
+            JSONObject state = hub.state();
+            handler.post(() -> lampaShelf(state));
+        }
+        NowSource now = nowSource;
+        if (now != null) now.lampaChanged();
+        CompanionServer server = CompanionServer.running();
+        if (server != null) server.lampaChanged();
+        // After NowSource: the session shows what NowSource makes of this change.
+        LampaSession session = lampaSession;
+        if (session != null) session.lampaChanged();
+    }
+
+    /** Files Lampa's snapshots on the shelf; on the handler, which is what keeps the previous state race-free. */
+    private void lampaShelf(JSONObject state) {
+        JSONObject before = lampaPrevious;
+        lampaPrevious = state;
+        WatchItem w = LampaShelf.snapshot(before, state, getString(R.string.lampa_package), System.currentTimeMillis());
+        if (w != null) HistoryStore.get(this).record(w, null, false);
+    }
+
+    private void startLampa() {
+        LampaHub hub = new LampaHub(SystemClock::elapsedRealtime, this::lampaChanged);
+        try (InputStream in = getAssets().open("plugin.js")) {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int n;
+            while ((n = in.read(chunk)) > 0) buf.write(chunk, 0, n);
+            LampaHttp http = new LampaHttp(hub, new String(buf.toByteArray(), StandardCharsets.UTF_8), LampaHttp.PORT);
+            http.start();
+            lampaHttp = http;
+        } catch (IOException e) {
+            Log.w(TAG, "Lampa plugin server did not start", e);
+            return;
+        }
+        lampaHub = hub;
+        LampaSession session = new LampaSession(this, handler, hub, getString(R.string.lampa_package));
+        session.start();
+        lampaSession = session;
+        handler.postDelayed(lampaTick, LAMPA_TICK_MS);
+    }
+
+    private void stopLampa() {
+        handler.removeCallbacks(lampaTick);
+        LampaSession session = lampaSession;
+        lampaSession = null;
+        if (session != null) session.stop();
+        lampaHub = null;
+        lampaPrevious = null;
+        if (lampaHttp != null) lampaHttp.stop();
+        lampaHttp = null;
     }
 
     @Override
@@ -75,7 +159,7 @@ public class MediaWatchService extends NotificationListenerService {
         for (Tracked t : tracked.values()) t.end();
         tracked.clear();
         CompanionServer.stop();
-        LampaRemote.stop();
+        stopLampa();
         if (nowSource != null) nowSource.release();
         nowSource = null;
         JellyfinSync.get(this).stop();

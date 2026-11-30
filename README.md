@@ -39,7 +39,8 @@ step with screenshots from the TV. If you'd rather do it by hand, the pieces are
 | [`tools/b64push.py`](tools/b64push.py) | Uploads larger files (APKs) as base64 chunks with an md5 check. |
 | [`tools/disable.sh`](tools/disable.sh), [`tools/restore.sh`](tools/restore.sh) | Apply or undo a debloat list. |
 | [`examples/`](examples/) | Per-TV debloat lists. Add yours, see [CONTRIBUTING.md](CONTRIBUTING.md). |
-| [`lampa-remote/`](lampa-remote/) | See what Lampa plays and control it from a phone or over HTTP: a Lampa plugin plus a tiny server for a NAS or any always-on box; on the stick the bridge serves it and shows Lampa as a media session. |
+| [`lampa-remote/`](lampa-remote/) | See what Lampa plays and control it from a phone or over HTTP: a Lampa plugin plus a tiny server for a NAS or any always-on box. With the bridge installed the plugin talks to the bridge on the stick instead and no server is needed, see [Lampa in the bridge](#lampa-in-the-bridge). |
+| [`tv-mcp/`](tv-mcp/) | MCP server that lets an AI assistant drive the TV: keys, apps, volume, continue watching, YouTube and Lampa. Docker image for a NAS. See [MCP server](#mcp-server). |
 
 ## The launcher
 
@@ -122,6 +123,7 @@ What each gives, as tested on a Xiaomi TV Stick 4K:
 | SmartTube | Title, channel, thumbnail, progress | Reopens the video at the saved second |
 | VK Video | Progress only; its banner stands in for the thumbnail | Opens VK, which shows its own "continue" row |
 | Jellyfin | Films and episodes from the server's Resume and Next up lists, with artwork and progress from every device | Opens the item's page in the Jellyfin app |
+| Lampa | The title and episode Lampa reports; a finished episode keeps the series on the shelf | Plays the title through Lampa's Online Mod, resuming, when Lampa gave the card's TMDB id (bridge 1.5); without Online Mod it opens the card, and without an id just Lampa (see [Lampa in the bridge](#lampa-in-the-bridge)) |
 | HDrezka (AstroApps) | Nothing: no media session at all (the phone still shows and drives it, see below) | — |
 
 **Jellyfin** needs the server address and an API key (Dashboard → API Keys), handed to the bridge
@@ -134,6 +136,40 @@ tools/venv/bin/python -I tools/tv.py 'am broadcast -n com.gathin.tvbridge/.Confi
 The bridge uses the first enabled user (add `--es jellyfin_user <id>` for another), syncs every
 15 minutes and a few seconds after the Jellyfin app pauses, and forgets the server when sent an
 empty `jellyfin_url`. Any other player that doesn't report what it plays can't appear.
+
+### Lampa in the bridge
+
+[Lampa](https://github.com/yumata/lampa-source) publishes nothing to Android's media session, so the
+bridge learns about it from the plugin in [`lampa-remote/plugin.js`](lampa-remote/plugin.js). The
+bridge (1.5) serves that plugin itself, on `127.0.0.1:8765` (the TV's loopback only; nothing on the
+network can reach it, and no server on a NAS is needed). In Lampa: Settings → Extensions → Add
+plugin →
+
+```
+http://127.0.0.1:8765/plugin.js
+```
+
+Lampa then shows up as "now playing" for the phone companion: the Now Bar card has the title,
+episode and progress, pause, ±10 s and next/previous episode. It stays on the continue-watching
+shelf too: a finished series episode keeps the series, and selecting it plays the title through Online Mod
+(when Lampa gave the card's TMDB id; without Online Mod it opens the card, otherwise just Lampa).
+The bridge also answers Lampa commands over its TLS protocol (`lampa`, `lampa_state`; `ctl close`
+closes the player), which is what [tv-mcp](#mcp-server) uses. `lampa_state` says `settings` while
+Lampa's settings are open and while its page has no focus, as when a long Back opens the menu of
+Lampa's Android shell (change Lampa's address, backup and restore...); tv-mcp then keeps to Back and
+Home.
+
+The bridge stands in for Lampa as a system media session too (tagged `lampa-remote`), since Lampa
+has none: while Lampa's player is open, the plugin is connected and Lampa is in front, Android's
+media panels see what the phone sees (title, episode, poster, progress), and their play/pause,
+seek, ±10 s, next/previous episode and stop go to the plugin. The session is off whenever Lampa is
+not in front, so a paused Lampa in the background can't take Play/Pause from another app. The
+remote's media keys are left to Lampa, which gets them itself; the session drops them so that one
+press is one pause. Android labels the session with the bridge's name ("Home Bridge"), not Lampa's.
+Which apps show it (the Google TV app on a phone, Home Assistant) is not checked yet.
+
+The Python server in [`lampa-remote/`](lampa-remote/) stays as the reference and for TVs without
+the bridge; there the plugin URL points at the server instead.
 
 ### Phone companion (TV side)
 
@@ -264,14 +300,9 @@ and no progress bar. Its buttons go to HDrezka as media keys through the TV's Re
 Pause, Fast Forward and Rewind move it 10 s), not through the bridge: from a tap on the phone to
 HDrezka pausing took 0.14 s, and the card follows within 0.02 s of that (2026-10-19). Other players
 like it are listed as `key_players` in the bridge's
-[`config.xml`](launcher/bridge/src/main/res/values/config.xml).
-
-Lampa (`top.rootu.lampa`) plays in a WebView and has no media session either, but it has a plugin
-API, so with the [`lampa-remote`](lampa-remote/) plugin it does better than HDrezka: the plugin
-reports the title, season and episode, position and length to the bridge on the stick
-(`http://127.0.0.1:8765/plugin.js`), and the bridge publishes them as a media session that stands
-for Lampa. The card then shows "Ганнибал · Сезон 1 · Серия 2" with a progress bar, and pause, seek
-and next/previous episode go back through the plugin into Lampa's player. Not yet timed on the TV.
+[`config.xml`](launcher/bridge/src/main/res/values/config.xml). Lampa has no media session either,
+but its plugin tells the bridge the title, episode and progress, so its card has them, see
+[Lampa in the bridge](#lampa-in-the-bridge).
 
 **Remote.** A touchpad (swipe for the arrows, tap for OK, long press for a long OK), Back, Home,
 volume, mute, power, and the phone's keyboard for the TV's text fields. A swipe or a button press
@@ -318,6 +349,28 @@ The Remote v2 messages, `polo.proto` and `remotemessage.proto`, come from androi
 and [louis49/androidtv-remote](https://github.com/louis49/androidtv-remote). The app is set in
 Manrope, under the SIL Open Font License (`companion/FONT-LICENSE-OFL-Manrope.txt`).
 
+## MCP server
+
+[`tv-mcp/`](tv-mcp/) is an [MCP](https://modelcontextprotocol.io) server (Streamable HTTP at `/mcp`)
+that lets an AI assistant run the TV: press keys, type text, set the volume, open apps, continue a
+video from the shelf, play YouTube, and search and navigate Lampa. It talks to the stick the way the
+phone companion does (the Remote service and the bridge) and is meant to run in Docker on a NAS:
+
+```bash
+docker build -t tv-mcp tv-mcp
+docker run -d --name tv-mcp --restart unless-stopped -e TV_HOST=192.168.1.50 -e MCP_TOKEN=<secret> \
+  -v tv-mcp-state:/state -p 127.0.0.1:8000:8000 tv-mcp
+```
+
+Everything except `GET /health` needs `Authorization: Bearer <MCP_TOKEN>`. Never publish the port
+to the internet: put it behind a gateway that authenticates, and when the gateway shares the
+container's Docker network, don't publish the port at all. System settings, the Play Store and
+package installers can't be opened. On them and in Lampa's settings only BACK and HOME work; on an
+unknown screen, or in Lampa while its plugin is offline, media keys, BACK and HOME. A long press
+works only for OK. The setup, pairing (restart the server after `pair-remote`, and after
+`pair-bridge` when the bridge reported a pairing or certificate problem) and the full list of tools
+and settings are in [`tv-mcp/README.md`](tv-mcp/README.md).
+
 ## Talking to the TV by hand
 
 ```bash
@@ -337,7 +390,8 @@ tools/restore.sh examples/xiaomi-mi-tv-4a/debloat.txt        # undo it, restore 
   `tools/tv.py` avoids the binary entirely.
 - **`tools/tv.py` gets "No route to host" too** when the venv was made with a third-party Python
   build (PlatformIO's, for one) that Local Network privacy blocks the same way. Create the venv with
-  Apple's or Homebrew's `python3`.
+  Apple's or Homebrew's `python3`. The same goes for `tv-mcp` on a Mac:
+  `uv sync --python /opt/homebrew/bin/python3.12`.
 - **No "wireless debugging" toggle** on some TVs (Xiaomi among them). USB debugging alone opens
   network ADB on port 5555.
 - **Chained `pm` commands** (`pm disable a; pm disable b`) may silently stop after the first. Run

@@ -10,10 +10,11 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
 import android.util.Log;
+
+import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -48,6 +49,14 @@ final class NowSource {
     private final KeyPlayers keyPlayers;
     private NowState current = NowState.IDLE;
     private MediaController currentController;
+    /** What Lampa showed at the last recompute, chosen or not; null while it is off. */
+    private NowState lampaNow;
+    /** Lampa: when its position was last reported and when it last started or stopped playing. */
+    private long lampaReceivedAt, lampaChangedAt;
+    private Boolean lampaPlaying;
+    /** Lampa's poster: fetched once per URL, off the handler thread; the art id once it is in the cache. */
+    private String posterUrl, posterId;
+    private final java.util.concurrent.ExecutorService posterIo = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     /** {@code keyApps}: the players without a media session that take media keys; see {@link KeyPlayers}. */
     NowSource(Context ctx, Handler handler, ArtCache art, Set<String> keyApps, Listener listener) {
@@ -63,6 +72,8 @@ final class NowSource {
     void update(List<MediaController> controllers) {
         Set<MediaSession.Token> alive = new HashSet<>();
         for (MediaController c : controllers) {
+            // The bridge's own sessions (LampaSession) stay out: Lampa comes from its plugin, see lampa().
+            if (ctx.getPackageName().equals(c.getPackageName())) continue;
             alive.add(c.getSessionToken());
             if (!watched.containsKey(c.getSessionToken())) watched.put(c.getSessionToken(), new Watched(c));
         }
@@ -76,11 +87,13 @@ final class NowSource {
 
     void release() {
         keyPlayers.stop();
+        posterIo.shutdownNow();
         for (Watched w : watched.values()) w.controller.unregisterCallback(w);
         watched.clear();
         synchronized (this) {
             current = NowState.IDLE;
             currentController = null;
+            lampaNow = null;
         }
     }
 
@@ -92,11 +105,28 @@ final class NowSource {
         return currentController;
     }
 
+    /**
+     * What the phone is shown for Lampa when Lampa is what it shows, as of the last recompute; null while
+     * Lampa's player is closed or its plugin is quiet. {@link LampaSession} shows the same.
+     */
+    synchronized NowState lampaNow() {
+        return lampaNow;
+    }
+
     ArtCache art() {
         return art;
     }
 
-    private void recompute() {
+    /** The Lampa plugin reported (any thread): takes the report's time and recomputes on the handler. */
+    void lampaChanged() {
+        long at = SystemClock.elapsedRealtime();
+        handler.post(() -> {
+            lampaReceivedAt = at;
+            recompute();
+        });
+    }
+
+    void recompute() {
         List<NowState> states = new ArrayList<>();
         Map<NowState, MediaController> owners = new HashMap<>();
         for (Watched w : watched.values()) {
@@ -107,12 +137,15 @@ final class NowSource {
         }
         NowState key = keyPlayer();
         if (key != null) states.add(key);
+        NowState lampa = lampa();
+        if (lampa != null) states.add(lampa);
         NowState chosen = NowPlaying.choose(states);
         NowState before;
         synchronized (this) {
             before = current;
             current = chosen;
             currentController = owners.get(chosen);
+            lampaNow = lampa;
         }
         if (!chosen.sameExceptPosition(before)) Log.i(TAG, "now " + chosen.state + " " + chosen.app + " " + chosen.title);
         listener.onNowChanged();
@@ -132,16 +165,56 @@ final class NowSource {
                 Arrays.asList("pause", "skip"), keyPlayers.stateChangedAt(), true);
     }
 
-    /**
-     * The app a session stands for: its package, except for the bridge's own sessions, which name the
-     * app they speak for (Lampa's, see {@link LampaMirror}), so the phone shows and opens that app.
-     */
-    private String appOf(MediaController c) {
-        String pkg = c.getPackageName();
-        if (!pkg.equals(ctx.getPackageName())) return pkg;
-        Bundle extras = c.getExtras();
-        String app = extras != null ? extras.getString(LampaMirror.EXTRA_APP) : null;
-        return app != null ? app : pkg;
+    /** What Lampa plays, from its plugin's last state; null when it is not on. */
+    private NowState lampa() {
+        LampaHub hub = MediaWatchService.lampaHub();
+        if (hub == null) return null;
+        JSONObject state = hub.state();
+        boolean on = hub.connected() && state.optBoolean("active");
+        if (!on) {
+            lampaPlaying = null;
+            lampaReceivedAt = 0;
+            return null;
+        }
+        boolean playing = state.optBoolean("playing");
+        if (lampaPlaying == null || lampaPlaying != playing) {
+            lampaPlaying = playing;
+            lampaChangedAt = SystemClock.elapsedRealtime();
+            if (lampaReceivedAt == 0) lampaReceivedAt = lampaChangedAt;
+        }
+        JSONObject card = state.optJSONObject("card");
+        String poster = card != null ? card.optString("poster", "") : "";
+        if (!ArtFetch.isHttpUrl(poster)) poster = "";
+        if (!poster.equals(posterUrl)) {
+            posterUrl = poster;
+            posterId = null;
+            if (!poster.isEmpty()) fetchPoster(poster);
+        }
+        return LampaNow.from(state, true, ctx.getString(R.string.lampa_package), posterId, lampaReceivedAt, lampaChangedAt);
+    }
+
+    /** One download per poster URL, on its own thread; the result is put in the cache and the state recomputed. */
+    private void fetchPoster(String url) {
+        try {
+            posterIo.execute(() -> {
+                byte[] jpeg = null;
+                try {
+                    Bitmap bmp = ArtFetch.bitmap(url);
+                    if (bmp != null) jpeg = ArtEncoder.toJpeg(bmp);
+                } catch (Exception e) {
+                    Log.i(TAG, "no poster from " + url + ": " + e.getMessage());
+                }
+                if (jpeg == null) return;
+                String id = art.put(jpeg);
+                handler.post(() -> {
+                    if (!url.equals(posterUrl)) return;
+                    posterId = id;
+                    recompute();
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // released
+        }
     }
 
     private String label(String pkg) {
@@ -233,7 +306,7 @@ final class NowSource {
         /** What the phone would show for this session, or null when it isn't playing, paused or loading. */
         NowState snapshot() {
             if (state == null) return null;
-            String pkg = appOf(controller);
+            String pkg = controller.getPackageName();
             String title = null, subtitle = null, mediaId = null;
             long dur = 0;
             if (metadata != null) {

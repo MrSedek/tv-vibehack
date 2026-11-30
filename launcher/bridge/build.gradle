@@ -13,8 +13,8 @@ android {
         applicationId 'com.gathin.tvbridge'
         minSdk 26
         targetSdk 29
-        versionCode 4
-        versionName '1.3'
+        versionCode 6
+        versionName '1.5'
     }
 
     signingConfigs {
@@ -36,14 +36,13 @@ android {
         }
     }
 
-    sourceSets {
-        // lampa-remote's plugin, served to Lampa on the stick (LampaRemote); one copy for the bridge and server.py
-        main.assets.srcDir '../../lampa-remote/web'
-    }
-
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main.assets.srcDirs += "$buildDir/generated/lampa/assets"
     }
 
     lint {
@@ -60,3 +59,22 @@ dependencies {
     // Android's org.json is a stub in local unit tests.
     testImplementation 'org.json:json:20240303'
 }
+
+// plugin.js has one source, lampa-remote/; the bridge serves it from its assets.
+def lampaPlugin = file("$rootDir/../lampa-remote/plugin.js")
+// Without it the APK would build all the same and Lampa would get no plugin. The check is a task of
+// its own: a Copy whose source is missing is skipped as NO-SOURCE and runs no doFirst.
+tasks.register('checkLampaPlugin') {
+    doFirst {
+        if (!lampaPlugin.isFile()) {
+            throw new GradleException("Lampa's plugin is missing: $lampaPlugin. The bridge serves it from "
+                    + "its assets; build from a full checkout of the repository, lampa-remote/ included.")
+        }
+    }
+}
+tasks.register('copyLampaPlugin', Copy) {
+    dependsOn 'checkLampaPlugin'
+    from lampaPlugin
+    into "$buildDir/generated/lampa/assets"
+}
+preBuild.dependsOn 'copyLampaPlugin'

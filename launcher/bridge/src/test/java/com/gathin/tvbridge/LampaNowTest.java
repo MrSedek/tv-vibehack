@@ -3,117 +3,103 @@ package com.gathin.tvbridge;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.util.Arrays;
+
 public class LampaNowTest {
 
-    /** What the plugin reported for Hannibal on a real stick. */
-    private static JSONObject hannibal() {
-        return new JSONObject("{\"active\": true, \"playing\": true, \"title\": \"S1 / Серия 2\","
-                + " \"display\": \"Ганнибал — S1 / Серия 2\", \"card\": {\"id\": 40008, \"title\": \"Ганнибал\","
-                + " \"original_title\": \"Hannibal\", \"year\": 2013, \"type\": \"tv\"}, \"season\": 1, \"episode\": 2,"
-                + " \"current\": 1996.524261, \"duration\": 2601.666667, \"episode_index\": 1, \"episodes\": 13}");
+    private static final String PKG = "top.rootu.lampa";
+
+    private static JSONObject series() throws Exception {
+        return new JSONObject("{\"active\":true,\"playing\":true,\"title\":\"S1 / Серия 2\","
+                + "\"card\":{\"id\":1,\"title\":\"Ганнибал\",\"poster\":\"/p.jpg\"},"
+                + "\"season\":1,\"episode\":2,\"current\":754.2,\"duration\":2600,\"episodes\":13}");
+    }
+
+    private static NowState from(JSONObject s, boolean connected) {
+        return LampaNow.from(s, connected, PKG, "art1", 5000, 4000);
     }
 
     @Test
-    public void episodeOfASeries() {
-        LampaNow n = LampaNow.from(hannibal(), true);
-        assertTrue(n.active);
-        assertTrue(n.playing);
-        assertFalse(n.loading);
+    public void seriesWithCard() throws Exception {
+        NowState n = from(series(), true);
+        assertEquals("playing", n.state);
+        assertEquals(PKG, n.app);
+        assertEquals("Lampa", n.label);
         assertEquals("Ганнибал", n.title);
-        assertEquals("Сезон 1 · Серия 2", n.subtitle);
-        assertEquals("lampa:40008:s1:e2", n.mediaId);
-        assertEquals(1_996_524, n.positionMs);
-        assertEquals(2_601_667, n.durationMs);
-        assertTrue(n.canNext);
-        assertTrue(n.canPrev);
+        assertEquals("S1 / Серия 2", n.subtitle);
+        assertEquals(754200, n.posMs);
+        assertEquals(2600000, n.durMs);
+        assertEquals(1f, n.speed, 0f);
+        assertEquals(5000, n.posUpdatedAt);
+        assertEquals("art1", n.art);
+        assertEquals(4000, n.stateChangedAt);
+        assertEquals(Arrays.asList("pause", "seek", "skip", "next", "prev"), n.can);
+        assertFalse(n.keys);
     }
 
     @Test
-    public void filmWithoutEpisodes() {
-        JSONObject s = new JSONObject("{\"active\": true, \"playing\": false, \"title\": \"Дюна\","
-                + " \"card\": {\"id\": 438631, \"title\": \"Дюна\", \"type\": \"movie\"}, \"season\": null, \"episode\": null,"
-                + " \"current\": 100, \"duration\": 9300, \"episode_index\": null, \"episodes\": 0}");
-        LampaNow n = LampaNow.from(s, true);
-        assertEquals("Дюна", n.title);
+    public void movieWithoutPlaylistHasNoNextPrev() throws Exception {
+        JSONObject s = series();
+        s.put("episodes", 1);
+        assertEquals(Arrays.asList("pause", "seek", "skip"), from(s, true).can);
+        s.remove("episodes");
+        assertEquals(Arrays.asList("pause", "seek", "skip"), from(s, true).can);
+    }
+
+    @Test
+    public void withoutCardTheTitleIsThePlayerTitle() throws Exception {
+        JSONObject s = series();
+        s.put("card", JSONObject.NULL);
+        NowState n = from(s, true);
+        assertEquals("S1 / Серия 2", n.title);
         assertNull(n.subtitle);
-        assertEquals("lampa:438631", n.mediaId);
-        assertFalse(n.playing);
-        assertFalse(n.canNext);
-        assertFalse(n.canPrev);
     }
 
     @Test
-    public void edgesOfThePlaylist() {
-        JSONObject first = hannibal().put("episode_index", 0);
-        assertFalse(LampaNow.from(first, true).canPrev);
-        assertTrue(LampaNow.from(first, true).canNext);
-        JSONObject last = hannibal().put("episode_index", 12);
-        assertTrue(LampaNow.from(last, true).canPrev);
-        assertFalse(LampaNow.from(last, true).canNext);
-        JSONObject unknown = hannibal().put("episode_index", JSONObject.NULL);
-        assertTrue(LampaNow.from(unknown, true).canNext);
-        assertTrue(LampaNow.from(unknown, true).canPrev);
+    public void sameTitleGivesNoSubtitle() throws Exception {
+        JSONObject s = series();
+        s.put("title", "Ганнибал");
+        assertNull(from(s, true).subtitle);
+        s.put("title", "");
+        assertNull(from(s, true).subtitle);
     }
 
     @Test
-    public void justStartedIsLoading() {
-        JSONObject s = hannibal().put("playing", false).put("current", 0).put("duration", 0);
-        assertTrue(LampaNow.from(s, true).loading);
+    public void inactiveOrOfflineIsNull() throws Exception {
+        JSONObject s = series();
+        assertNull(from(s, false));
+        s.put("active", false);
+        assertNull(from(s, true));
+        assertNull(from(null, true));
     }
 
     @Test
-    public void noCardFallsBackToPlayerTitle() {
-        JSONObject s = new JSONObject("{\"active\": true, \"playing\": true, \"title\": \"Трейлер\", \"card\": null,"
-                + " \"current\": 1, \"duration\": 90}");
-        LampaNow n = LampaNow.from(s, true);
-        assertEquals("Трейлер", n.title);
-        assertNull(n.subtitle);
-        assertNull(n.mediaId);
+    public void pausedStopsTheClock() throws Exception {
+        JSONObject s = series();
+        s.put("playing", false);
+        NowState n = from(s, true);
+        assertEquals("paused", n.state);
+        assertEquals(0f, n.speed, 0f);
     }
 
     @Test
-    public void closedOrDisconnectedIsNone() {
-        assertSame(LampaNow.NONE, LampaNow.from(hannibal(), false));
-        assertSame(LampaNow.NONE, LampaNow.from(hannibal().put("active", false), true));
-        assertSame(LampaNow.NONE, LampaNow.from(null, true));
-    }
-
-    @Test
-    public void positionRunsOnlyWhilePlayingAndStopsAtTheEnd() {
-        LampaNow n = LampaNow.from(hannibal(), true);
-        assertEquals(1_996_524 + 5_000, n.positionAt(10_000, 15_000));
-        assertEquals(2_601_667, n.positionAt(0, 10_000_000));
-        LampaNow paused = LampaNow.from(hannibal().put("playing", false), true);
-        assertEquals(1_996_524, paused.positionAt(10_000, 15_000));
-    }
-
-    @Test
-    public void playbackIsRepublishedOnlyWhenItMatters() {
-        LampaNow published = LampaNow.from(hannibal(), true);
-        // A second later the plugin reports a second further: the session's clock already has it.
-        LampaNow later = LampaNow.from(hannibal().put("current", 1997.5), true);
-        assertFalse(LampaNow.needsPlayback(published, 0, later, 1_000));
-        // A seek.
-        LampaNow seek = LampaNow.from(hannibal().put("current", 600), true);
-        assertTrue(LampaNow.needsPlayback(published, 0, seek, 1_000));
-        // Paused.
-        assertTrue(LampaNow.needsPlayback(published, 0, LampaNow.from(hannibal().put("playing", false), true), 1_000));
-        // The last episode: no next any more.
-        assertTrue(LampaNow.needsPlayback(published, 0, LampaNow.from(hannibal().put("episode_index", 12), true), 0));
-        assertTrue(LampaNow.needsPlayback(null, 0, later, 0));
-        assertTrue(LampaNow.needsPlayback(LampaNow.NONE, 0, later, 0));
-    }
-
-    @Test
-    public void metadataStaysWhileOnlyThePositionMoves() {
-        LampaNow a = LampaNow.from(hannibal(), true);
-        assertTrue(a.sameMetadata(LampaNow.from(hannibal().put("current", 5).put("playing", false), true)));
-        assertFalse(a.sameMetadata(LampaNow.from(hannibal().put("episode", 3).put("title", "S1 / Серия 3"), true)));
+    public void commands() {
+        for (String a : new String[]{"play", "pause", "next", "prev", "close"}) {
+            assertEquals(a, LampaNow.command(a, 0).optString("cmd"));
+        }
+        assertEquals("playpause", LampaNow.command("toggle", 0).optString("cmd"));
+        JSONObject seek = LampaNow.command("seek", 90500);
+        assertEquals("seek", seek.optString("cmd"));
+        assertEquals(90.5, seek.optDouble("value"), 0.0001);
+        JSONObject skip = LampaNow.command("skip", -10000);
+        assertEquals("rewind", skip.optString("cmd"));
+        assertEquals(-10.0, skip.optDouble("value"), 0.0001);
+        assertFalse(LampaNow.command("seek", 1).has("id"));
+        assertNull(LampaNow.command("jump", 0));
     }
 }

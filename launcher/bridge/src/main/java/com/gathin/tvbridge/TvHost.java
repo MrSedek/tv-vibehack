@@ -9,6 +9,8 @@ import android.graphics.BitmapFactory;
 import android.media.session.MediaController;
 import android.os.SystemClock;
 
+import org.json.JSONObject;
+
 import java.io.File;
 import java.text.Collator;
 import java.util.ArrayList;
@@ -108,6 +110,14 @@ final class TvHost implements PhoneSession.Host {
 
     @Override
     public boolean control(String action, long ms) {
+        NowState shown = now.current();
+        if (ctx.getString(R.string.lampa_package).equals(shown.app)) {
+            LampaHub hub = MediaWatchService.lampaHub();
+            JSONObject cmd = hub != null ? LampaNow.command(action, ms) : null;
+            if (cmd == null) return false;
+            hub.enqueue(cmd);
+            return true;
+        }
         MediaController c = now.currentController();
         if (c == null) return false;
         MediaController.TransportControls tc = c.getTransportControls();
@@ -155,6 +165,30 @@ final class TvHost implements PhoneSession.Host {
     @Override
     public void tvOn(boolean on) {
         if (tvOn.getAndSet(on) != on) tvChanged.accept(on);
+    }
+
+    @Override
+    public LampaHub.Answer lampa(JSONObject command) {
+        LampaHub hub = MediaWatchService.lampaHub();
+        if (hub == null) return new LampaHub.Answer(LampaHub.Outcome.OFFLINE, null);
+        try {
+            return "watch".equals(command.optString("cmd")) ? hub.ask(command, LampaHub.WATCH_WAIT_MS) : hub.ask(command);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new LampaHub.Answer(LampaHub.Outcome.TIMEOUT, null);
+        }
+    }
+
+    @Override
+    public boolean lampaConnected() {
+        LampaHub hub = MediaWatchService.lampaHub();
+        return hub != null && hub.connected();
+    }
+
+    @Override
+    public boolean lampaSettings() {
+        LampaHub hub = MediaWatchService.lampaHub();
+        return hub != null && hub.settings();
     }
 
     private interface Jpeg {

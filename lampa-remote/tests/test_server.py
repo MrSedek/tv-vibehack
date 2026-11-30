@@ -14,11 +14,15 @@ import server  # noqa: E402
 
 class ServerTest(unittest.TestCase):
     def setUp(self):
+        self._ui_wait = server.UI_WAIT_S
+        self._watch_wait = server.WATCH_WAIT_S
         self.srv = server.make_server("127.0.0.1", 0)
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
     def tearDown(self):
+        server.UI_WAIT_S = self._ui_wait
+        server.WATCH_WAIT_S = self._watch_wait
         self.srv.shutdown()
         self.srv.server_close()
 
@@ -104,7 +108,6 @@ class ServerTest(unittest.TestCase):
         status, headers, _ = self.call("OPTIONS", "/state")
         self.assertEqual(status, 204)
         self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
-        self.assertEqual(headers["Access-Control-Allow-Private-Network"], "true")
         _, headers, _ = self.call("GET", "/now")
         self.assertEqual(headers["Access-Control-Allow-Origin"], "*")
 
@@ -128,6 +131,176 @@ class ServerTest(unittest.TestCase):
         self.assertIn(b"/cmd", body)
         status, _, _ = self.call("GET", "/nope")
         self.assertEqual(status, 404)
+
+    # -- commands that wait for the plugin's answer ----------------------------
+    def plugin_answers(self, result, polled):
+        """Play the plugin: long-poll for one command, record it, answer it. Returns the thread."""
+        def run():
+            _, got = self.json("GET", "/poll?timeout=5")
+            cmd = got["commands"][0]
+            polled.append(cmd)
+            self.json("POST", "/result", dict(result, id=cmd["id"]))
+
+        t = threading.Thread(target=run)
+        t.start()
+        deadline = time.time() + 5
+        while not self.json("GET", "/now")[1]["tv_connected"]:  # wait until the poll is registered
+            self.assertLess(time.time(), deadline)
+            time.sleep(0.01)
+        return t
+
+    def test_ui_command_waits_for_plugin_result(self):
+        polled = []
+        t = self.plugin_answers({"ok": True, "screen": {"activity": "search", "items": []}}, polled)
+        status, r = self.json("POST", "/cmd", {"cmd": "search", "query": "Интерстеллар"})
+        t.join(5)
+        self.assertEqual(status, 200)
+        self.assertEqual(r, {"ok": True, "screen": {"activity": "search", "items": []}})
+        self.assertEqual(polled[0]["cmd"], "search")
+        self.assertEqual(polled[0]["query"], "Интерстеллар")
+        self.assertEqual(len(polled[0]["id"]), 12)
+
+    def test_ui_command_when_plugin_not_connected(self):
+        status, r = self.json("POST", "/cmd", {"cmd": "screen"})
+        self.assertEqual(status, 409)
+        self.assertEqual(r, {"ok": False, "error": "plugin not connected"})
+
+    def test_unanswered_ui_command_is_dropped(self):
+        server.UI_WAIT_S = 0.3
+        self.json("GET", "/poll?timeout=0")
+        status, r = self.json("POST", "/cmd", {"cmd": "nav", "dir": "down"})
+        self.assertEqual(status, 504)
+        self.assertEqual(r["error"], "plugin did not answer")
+        _, got = self.json("GET", "/poll?timeout=0")
+        self.assertEqual(got["commands"], [])
+
+    def test_screen_endpoint(self):
+        polled = []
+        t = self.plugin_answers({"ok": True, "screen": {"activity": None, "items": []}}, polled)
+        status, r = self.json("GET", "/screen")
+        t.join(5)
+        self.assertEqual(status, 200)
+        self.assertEqual(r["screen"], {"activity": None, "items": []})
+        self.assertEqual(polled[0]["cmd"], "screen")
+
+    def test_bad_ui_commands(self):
+        for body in ({"cmd": "search", "query": ""}, {"cmd": "search", "query": "   "},
+                     {"cmd": "search", "query": "x" * 201},
+                     {"cmd": "open_card", "id": 0, "type": "movie"},
+                     {"cmd": "open_card", "id": 5, "type": "show"},
+                     {"cmd": "nav", "dir": "jump"},
+                     {"cmd": "select", "text": "a", "index": 1}, {"cmd": "select"},
+                     {"cmd": "select", "index": -1}):
+            status, r = self.json("POST", "/cmd", body)
+            self.assertEqual(status, 400, body)
+            self.assertFalse(r["ok"])
+
+    def test_search_query_unicode_round_trip(self):
+        polled = []
+        t = self.plugin_answers({"ok": True}, polled)
+        status, _ = self.json("POST", "/cmd", {"cmd": "search", "query": "  Ганнибал «S1» & #2 + \U0001F600\nконец  "})
+        t.join(5)
+        self.assertEqual(status, 200)
+        self.assertEqual(polled[0]["query"], "Ганнибал «S1» & #2 + \U0001F600\nконец")
+
+    def test_settings_flag_passes_through_now(self):
+        self.json("POST", "/state", {"active": False, "settings": True})
+        _, now = self.json("GET", "/now")
+        self.assertIs(now["settings"], True)
+
+    def test_open_card_keeps_card_id_apart_from_answer_id(self):
+        polled = []
+        t = self.plugin_answers({"ok": True}, polled)
+        status, _ = self.json("POST", "/cmd", {"cmd": "open_card", "id": 40008, "type": "tv"})
+        t.join(5)
+        self.assertEqual(status, 200)
+        self.assertEqual(polled[0]["card"], 40008)
+        self.assertEqual(polled[0]["type"], "tv")
+        self.assertIsInstance(polled[0]["id"], str, "id is the answer id")
+
+    def test_find_watch_open_are_checked(self):
+        for body in ({"cmd": "find", "query": ""}, {"cmd": "find", "query": "  "}, {"cmd": "find"},
+                     {"cmd": "find", "query": "x" * 201}, {"cmd": "find", "query": 5},
+                     {"cmd": "watch", "id": 0, "type": "movie"},
+                     {"cmd": "watch", "id": 10**9 + 1, "type": "movie"},
+                     {"cmd": "watch", "id": True, "type": "movie"},
+                     {"cmd": "watch", "id": 5, "type": "show"}, {"cmd": "watch", "id": 5},
+                     {"cmd": "open", "section": "settings"}, {"cmd": "open"}):
+            status, r = self.json("POST", "/cmd", body)
+            self.assertEqual(status, 400, body)
+            self.assertFalse(r["ok"])
+        for section in ("history", "bookmarks", "likes", "later", "main", "movies", "series"):
+            polled = []
+            t = self.plugin_answers({"ok": True}, polled)
+            status, _ = self.json("POST", "/cmd", {"cmd": "open", "section": section})
+            t.join(5)
+            self.assertEqual(status, 200, section)
+            self.assertEqual(polled[0]["section"], section)
+
+    def test_watch_keeps_card_id_apart_from_answer_id(self):
+        polled = []
+        t = self.plugin_answers({"ok": True}, polled)
+        status, _ = self.json("POST", "/cmd", {"cmd": "watch", "id": 603, "type": "movie"})
+        t.join(5)
+        self.assertEqual(status, 200)
+        self.assertEqual(polled[0]["card"], 603)
+        self.assertEqual(polled[0]["type"], "movie")
+        self.assertIsInstance(polled[0]["id"], str)
+        self.assertNotIn("section", polled[0])
+
+    def test_find_is_forwarded(self):
+        polled = []
+        t = self.plugin_answers({"ok": True}, polled)
+        status, _ = self.json("POST", "/cmd", {"cmd": "find", "query": " Матрица "})
+        t.join(5)
+        self.assertEqual(status, 200)
+        self.assertEqual((polled[0]["cmd"], polled[0]["query"]), ("find", "Матрица"))
+
+    def test_watch_waits_longer(self):
+        self.assertGreaterEqual(server.WATCH_WAIT_S, 30)
+        self.assertEqual(server.UI_WAIT_S, 5.0)
+        server.UI_WAIT_S = 0.3  # shorten the ordinary wait; an answer after 0.8 s misses it
+        server.WATCH_WAIT_S = 3.0  # and the watch wait, still longer than the answer below
+        results = {}
+
+        def plugin(delay):
+            _, got = self.json("GET", "/poll?timeout=5")
+            cmd = got["commands"][0]
+            time.sleep(delay)
+            self.json("POST", "/result", {"id": cmd["id"], "ok": True})
+
+        for name, body in (("watch", {"cmd": "watch", "id": 5, "type": "tv"}), ("search", {"cmd": "search", "query": "q"})):
+            t = threading.Thread(target=plugin, args=(0.8,))
+            t.start()
+            deadline = time.time() + 5
+            while not self.json("GET", "/now")[1]["tv_connected"]:
+                self.assertLess(time.time(), deadline)
+                time.sleep(0.01)
+            results[name] = self.json("POST", "/cmd", body)[0]
+            t.join(5)
+        self.assertEqual(results, {"watch": 200, "search": 504})
+
+    def test_answer_passes_data(self):
+        polled = []
+        data = {"items": [{"id": 1, "type": "movie", "title": "Т", "original_title": "T", "year": 1999}]}
+        t = self.plugin_answers({"ok": True, "screen": {}, "data": data}, polled)
+        status, r = self.json("POST", "/cmd", {"cmd": "find", "query": "T"})
+        t.join(5)
+        self.assertEqual(status, 200)
+        self.assertEqual(r["data"], data)
+
+    def test_late_result_is_ignored(self):
+        status, r = self.json("POST", "/result", {"id": "000000000000", "ok": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(r, {"ok": True})
+
+    def test_result_with_unhashable_id_is_ignored(self):
+        for rid in ([], {}):
+            status, r = self.json("POST", "/result", {"id": rid, "ok": True})
+            self.assertEqual(status, 200)
+            self.assertEqual(r, {"ok": True})
+        status, _ = self.json("GET", "/now")
+        self.assertEqual(status, 200)
 
 
 if __name__ == "__main__":

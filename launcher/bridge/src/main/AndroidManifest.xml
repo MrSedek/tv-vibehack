@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Wakes the stick back up when the TV turns off, so the paired phones can still turn the TV on. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- Which app is in front, for players without a media session; given over adb (appops), see KeyPlayers. -->
+    <!-- Which app is in front, for players without a media session and Lampa's media session; given over adb (appops), see FrontApp. -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />

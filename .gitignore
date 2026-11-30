@@ -15,7 +15,7 @@ companion/.kotlin/
 # your own TV's dumps (serial, android_id, device names) stay local
 backup/
 .DS_Store
-__pycache__/
 # signing keys live outside the repo
 *.jks
 *.keystore
+__pycache__/

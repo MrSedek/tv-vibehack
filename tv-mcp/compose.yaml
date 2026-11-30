@@ -1,0 +1,21 @@
+services:
+  tv-mcp:
+    build: .
+    env_file: .env
+    restart: unless-stopped
+    volumes:
+      - tv-mcp-state:/state
+    networks:
+      - traefik_default
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.tv-mcp.rule=Host(`tv-mcp.${DOMAIN:-nas.sedek.eu}`)
+      - traefik.http.services.tv-mcp.loadbalancer.server.port=8000
+      - traefik.docker.network=traefik_default
+
+volumes:
+  tv-mcp-state:
+
+networks:
+  traefik_default:
+    external: true

@@ -1,124 +1,78 @@
 package com.gathin.tvbridge;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.Objects;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * What the Lampa media session shows (see {@link LampaMirror}), made from the state the lampa-remote
- * plugin reports (lampa-remote/README.md, GET /now). Plain Java so it can be unit tested.
+ * Lampa as a "now playing" source: turns the plugin's last state into a {@link NowState} and the
+ * phone's transport actions into plugin commands. Plain Java so it can be unit tested.
  */
 final class LampaNow {
 
-    /** A reported position further than this from where the session's clock has it is a seek. */
-    static final long DRIFT_MS = 1_500;
-
-    static final LampaNow NONE = new LampaNow(false, false, false, null, null, null, 0, 0, false, false);
-
-    /** The player is open and the plugin is connected. */
-    final boolean active;
-    final boolean playing;
-    /** Open but nothing to show yet: no duration and not running. */
-    final boolean loading;
-    /** The film or series, e.g. "Ганнибал". */
-    final String title;
-    /** The episode, e.g. "Сезон 1 · Серия 2", or null for a film. */
-    final String subtitle;
-    /** Stable id for this film or episode, or null when Lampa gave no card. */
-    final String mediaId;
-    final long positionMs;
-    final long durationMs;
-    final boolean canNext;
-    final boolean canPrev;
-
-    LampaNow(boolean active, boolean playing, boolean loading, String title, String subtitle, String mediaId,
-             long positionMs, long durationMs, boolean canNext, boolean canPrev) {
-        this.active = active;
-        this.playing = playing;
-        this.loading = loading;
-        this.title = title;
-        this.subtitle = subtitle;
-        this.mediaId = mediaId;
-        this.positionMs = positionMs;
-        this.durationMs = durationMs;
-        this.canNext = canNext;
-        this.canPrev = canPrev;
-    }
-
-    static LampaNow from(JSONObject s, boolean connected) {
-        if (s == null || !connected || !s.optBoolean("active")) return NONE;
-        JSONObject card = s.optJSONObject("card");
-        String cardTitle = card != null ? emptyToNull(card.optString("title", null)) : null;
-        String playerTitle = emptyToNull(s.optString("title", null));
-        Integer season = intOrNull(s, "season"), episode = intOrNull(s, "episode");
-
-        String title = cardTitle != null ? cardTitle : firstNonNull(emptyToNull(s.optString("display", null)), playerTitle, "Lampa");
-        String subtitle = null;
-        if (season != null && episode != null) subtitle = "Сезон " + season + " · Серия " + episode;
-        else if (episode != null) subtitle = "Серия " + episode;
-        else if (playerTitle != null && !playerTitle.equals(title)) subtitle = playerTitle;
-
-        String mediaId = null;
-        if (card != null && card.has("id") && !card.isNull("id")) {
-            mediaId = "lampa:" + card.opt("id");
-            if (season != null) mediaId += ":s" + season;
-            if (episode != null) mediaId += ":e" + episode;
-        }
-
-        long dur = seconds(s.optDouble("duration", 0));
-        long pos = seconds(s.optDouble("current", 0));
-        boolean playing = s.optBoolean("playing");
-        int episodes = s.optInt("episodes", 0);
-        Integer index = intOrNull(s, "episode_index");
-        boolean list = episodes > 1;
-        boolean next = list && (index == null || index < episodes - 1);
-        boolean prev = list && (index == null || index > 0);
-        return new LampaNow(true, playing, !playing && dur == 0, title, subtitle, mediaId,
-                dur > 0 ? Math.min(pos, dur) : pos, dur, next, prev);
-    }
-
-    /** Where this state has the video at {@code nowMs}, published at {@code publishedAtMs}. */
-    long positionAt(long publishedAtMs, long nowMs) {
-        long pos = positionMs + (playing ? Math.max(0, nowMs - publishedAtMs) : 0);
-        return durationMs > 0 ? Math.min(pos, durationMs) : pos;
-    }
-
-    /** Title, episode, id and length are unchanged: the metadata can stay. */
-    boolean sameMetadata(LampaNow o) {
-        return o != null && Objects.equals(title, o.title) && Objects.equals(subtitle, o.subtitle)
-                && Objects.equals(mediaId, o.mediaId) && durationMs == o.durationMs;
+    private LampaNow() {
     }
 
     /**
-     * Whether the playback state needs publishing again: a different state or set of actions, or a
-     * position that has left the published state's clock (a seek, a stall).
+     * What the phone shows for Lampa; null when the plugin is not connected or no player is open.
+     * {@code receivedAtElapsed} is when the position was reported, {@code stateChangedAt} when
+     * playing last flipped (both elapsedRealtime ms).
      */
-    static boolean needsPlayback(LampaNow published, long publishedAtMs, LampaNow next, long nowMs) {
-        if (published == null || !published.active) return true;
-        if (published.playing != next.playing || published.loading != next.loading
-                || published.canNext != next.canNext || published.canPrev != next.canPrev) {
-            return true;
+    static NowState from(JSONObject state, boolean connected, String pkg, String artId,
+                         long receivedAtElapsed, long stateChangedAt) {
+        if (state == null || !connected || !state.optBoolean("active")) return null;
+        boolean playing = state.optBoolean("playing");
+        String player = text(state, "title");
+        JSONObject card = state.optJSONObject("card");
+        String cardTitle = card != null ? text(card, "title") : null;
+        String title, subtitle = null;
+        if (cardTitle != null) {
+            title = cardTitle;
+            if (player != null && !player.equals(cardTitle)) subtitle = player;
+        } else {
+            title = player;
         }
-        return Math.abs(published.positionAt(publishedAtMs, nowMs) - next.positionMs) > DRIFT_MS;
+        List<String> can = new ArrayList<>();
+        can.add("pause");
+        can.add("seek");
+        can.add("skip");
+        if (state.optInt("episodes") > 1) {
+            can.add("next");
+            can.add("prev");
+        }
+        return new NowState(playing ? "playing" : "paused", pkg, "Lampa", title, subtitle,
+                Math.round(state.optDouble("current", 0) * 1000), Math.round(state.optDouble("duration", 0) * 1000),
+                playing ? 1f : 0f, receivedAtElapsed, artId, can, stateChangedAt, false);
     }
 
-    private static long seconds(double s) {
-        return Double.isNaN(s) || Double.isInfinite(s) || s < 0 ? 0 : Math.round(s * 1000);
+    /** The plugin command for a transport action of the phone; null when there is none. */
+    static JSONObject command(String action, long ms) {
+        try {
+            switch (action) {
+                case "play":
+                case "pause":
+                case "next":
+                case "prev":
+                case "close":
+                    return new JSONObject().put("cmd", action);
+                case "toggle":
+                    return new JSONObject().put("cmd", "playpause");
+                case "seek":
+                    return new JSONObject().put("cmd", "seek").put("value", ms / 1000.0);
+                case "skip":
+                    return new JSONObject().put("cmd", "rewind").put("value", ms / 1000.0);
+                default:
+                    return null;
+            }
+        } catch (JSONException e) {
+            return null;
+        }
     }
 
-    private static Integer intOrNull(JSONObject o, String key) {
-        if (!o.has(key) || o.isNull(key)) return null;
-        Object v = o.opt(key);
-        return v instanceof Number ? ((Number) v).intValue() : null;
-    }
-
-    private static String emptyToNull(String s) {
-        return s == null || s.isEmpty() || "null".equals(s) ? null : s;
-    }
-
-    @SafeVarargs
-    private static <T> T firstNonNull(T... values) {
-        for (T v : values) if (v != null) return v;
-        return null;
+    private static String text(JSONObject o, String key) {
+        String v = o.optString(key, "");
+        return v.isEmpty() || "null".equals(v) ? null : v;
     }
 }

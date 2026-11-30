@@ -93,6 +93,7 @@ final class CompanionServer {
     private NowState lastSent;
     private long lastSentAt;
     private boolean nowPending;
+    private final LampaStateGate lampaGate;
 
     static synchronized void start(Context ctx, NowSource now) {
         if (instance != null) return;
@@ -139,6 +140,9 @@ final class CompanionServer {
         this.now = now;
         this.host = new TvHost(ctx, now, now.art(), this::pushTv);
         this.registry = new PhoneRegistry(prefsStore(ctx), new SecureRandom(), SystemClock::elapsedRealtime);
+        this.lampaGate = new LampaStateGate(host::lampaConnected, host::lampaSettings, (connected, settings) -> {
+            for (Client c : clients()) c.session.pushLampaState(connected, settings);
+        });
         this.awake = new KeepAwake(ctx, this::wokeUp);
         this.shelfObserver = new ContentObserver(main) {
             @Override
@@ -208,6 +212,14 @@ final class CompanionServer {
     private void wokeUp() {
         wokeAt = SystemClock.elapsedRealtime();
         host.tvOn(false);
+    }
+
+    /**
+     * The Lampa plugin's state may have changed (any thread): tells the phones when the pair of
+     * values differs from the last one sent.
+     */
+    void lampaChanged() {
+        lampaGate.update();
     }
 
     private void pushTv(boolean on) {

@@ -25,8 +25,19 @@ final class Wire {
     static final int MAX_LINE = 8192;
 
     private static final Set<String> ACTIONS = new HashSet<>(Arrays.asList(
-            "play", "pause", "toggle", "seek", "skip", "next", "prev"));
+            "play", "pause", "toggle", "seek", "skip", "next", "prev", "close"));
     private static final Set<String> WHATS = new HashSet<>(Arrays.asList("apps", "shelf", "art"));
+
+    private static final Set<String> LAMPA_OPS = new HashSet<>(Arrays.asList(
+            "search", "open_card", "nav", "select", "screen", "find", "watch", "open"));
+    private static final Set<String> SECTIONS = new HashSet<>(Arrays.asList(
+            "history", "bookmarks", "likes", "later", "main", "movies", "series"));
+    private static final Set<String> CARD_TYPES = new HashSet<>(Arrays.asList("movie", "tv"));
+    private static final Set<String> NAV_DIRS = new HashSet<>(Arrays.asList(
+            "up", "down", "left", "right", "enter", "back"));
+    private static final int MAX_TEXT = 200;
+    private static final long MAX_CARD_ID = 1_000_000_000L;
+    private static final int MAX_INDEX = 499;
 
     private Wire() {
     }
@@ -34,8 +45,11 @@ final class Wire {
     /** A message from a phone; only the fields of its type are set. */
     static final class Incoming {
         String type, id, name, token, action, what, artId;
+        String op, query, dir, text, cardType, section;
         int version;
-        long ms;
+        /** Of a "select" by position; -1 when the message has none. */
+        int index = -1;
+        long ms, cardId;
         boolean on;
     }
 
@@ -106,12 +120,100 @@ final class Wire {
                 if (!(o.opt("on") instanceof Boolean)) throw new BadRequest("no on");
                 m.on = (Boolean) o.opt("on");
                 break;
+            case "lampa":
+                parseLampa(o, m);
+                break;
             case "ping":
                 break;
             default:
                 throw new BadRequest("unknown type");
         }
         return m;
+    }
+
+    /** The checks of lampa-remote/server.py's parse_ui_command. */
+    private static void parseLampa(JSONObject o, Incoming m) throws BadRequest {
+        m.op = o.optString("op");
+        if (!LAMPA_OPS.contains(m.op)) throw new BadRequest("unknown op");
+        switch (m.op) {
+            case "search":
+            case "find":
+                m.query = text(o, "query");
+                break;
+            case "open":
+                m.section = o.optString("section");
+                if (!(o.opt("section") instanceof String) || !SECTIONS.contains(m.section)) {
+                    throw new BadRequest("bad section");
+                }
+                break;
+            case "open_card":
+            case "watch":
+                m.cardId = integer(o, "id", 1, MAX_CARD_ID);
+                m.cardType = o.optString("type");
+                if (!CARD_TYPES.contains(m.cardType)) throw new BadRequest("bad type");
+                break;
+            case "nav":
+                m.dir = o.optString("dir");
+                if (!NAV_DIRS.contains(m.dir)) throw new BadRequest("bad dir");
+                break;
+            case "select":
+                if (o.has("text") == o.has("index")) throw new BadRequest("select needs text or index");
+                if (o.has("text")) m.text = text(o, "text");
+                else m.index = (int) integer(o, "index", 0, MAX_INDEX);
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** A string field trimmed at both ends, 1 to 200 characters. */
+    private static String text(JSONObject o, String field) throws BadRequest {
+        Object v = o.opt(field);
+        if (!(v instanceof String)) throw new BadRequest("bad " + field);
+        String s = ((String) v).trim();
+        if (s.isEmpty() || s.codePointCount(0, s.length()) > MAX_TEXT) throw new BadRequest("bad " + field);
+        return s;
+    }
+
+    /** A whole JSON number (not a string, boolean or fraction) in low..high. */
+    private static long integer(JSONObject o, String field, long low, long high) throws BadRequest {
+        Object v = o.opt(field);
+        if (!(v instanceof Integer || v instanceof Long)) throw new BadRequest("bad " + field);
+        long n = ((Number) v).longValue();
+        if (n < low || n > high) throw new BadRequest("bad " + field);
+        return n;
+    }
+
+    /**
+     * The command for the Lampa plugin, as lampa-remote/server.py builds it. The plugin's own "id"
+     * is the answer id LampaHub stamps, so a card's TMDB id travels as "card".
+     */
+    static JSONObject lampaCommand(Incoming m) {
+        JSONObject c = put(new JSONObject(), "cmd", m.op);
+        switch (m.op) {
+            case "search":
+            case "find":
+                put(c, "query", m.query);
+                break;
+            case "open":
+                put(c, "section", m.section);
+                break;
+            case "open_card":
+            case "watch":
+                put(c, "card", m.cardId);
+                put(c, "type", m.cardType);
+                break;
+            case "nav":
+                put(c, "dir", m.dir);
+                break;
+            case "select":
+                if (m.text != null) put(c, "text", m.text);
+                else put(c, "index", m.index);
+                break;
+            default:
+                break;
+        }
+        return c;
     }
 
     /** One line without its newline, or null at the end of the stream. */
@@ -171,6 +273,21 @@ final class Wire {
     /** Whether the TV is on, as far as the bridge knows; see {@link TvHost#tvOn()}. */
     static String tv(boolean on) {
         return put(message("tv"), "on", on).toString();
+    }
+
+    /** The plugin's answer to a "lampa" command: {@code ok}, and {@code error} or {@code screen} if it sent them. */
+    static String lampa(JSONObject result) {
+        JSONObject o = message("lampa");
+        put(o, "ok", result.optBoolean("ok"));
+        put(o, "error", result.opt("error"));
+        put(o, "screen", result.opt("screen"));
+        put(o, "data", result.opt("data"));
+        return o.toString();
+    }
+
+    /** Whether the Lampa plugin is polling and whether its settings are open. */
+    static String lampaState(boolean connected, boolean settings) {
+        return put(put(message("lampa_state"), "connected", connected), "settings", settings).toString();
     }
 
     static String art(String id, byte[] jpeg) {

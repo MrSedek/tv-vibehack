@@ -32,7 +32,7 @@ final class History {
     boolean record(WatchItem snap) {
         String key = snap.key();
         int at = indexOf(key);
-        if (isFinished(snap.positionMs, snap.durationMs)) {
+        if (isFinished(snap.positionMs, snap.durationMs) && !snap.keepWhenFinished) {
             if (at < 0) return false;
             removedKeys.add(items.remove(at).key());
             return true;
@@ -101,6 +101,23 @@ final class History {
         w.title = title;
         if (w.subtitle == null) w.subtitle = subtitle;
         return true;
+    }
+
+    /**
+     * Drops one app's entries whose media id does not start with {@code prefix}. Returns true when any
+     * went (Lampa items filed by title, before the shelf required a TMDB id).
+     */
+    boolean dropWithoutIdPrefix(String pkg, String prefix) {
+        boolean changed = false;
+        for (Iterator<WatchItem> it = items.iterator(); it.hasNext(); ) {
+            WatchItem w = it.next();
+            if (pkg.equals(w.pkg) && (w.mediaId == null || !w.mediaId.startsWith(prefix))) {
+                removedKeys.add(w.key());
+                it.remove();
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     /** Removes an entry by key. Returns true when it was there. */

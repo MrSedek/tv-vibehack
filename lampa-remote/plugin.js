@@ -25,6 +25,7 @@
     var WATCH_LIST_MS = 20000;
     var NEXT_AT_PERCENT = 90;    // an episode watched this far is finished: play the next one
     var RESUME_BELOW_PERCENT = 90; // Lampa's player picks up a saved position only below this
+    var RESUME_MIN_S = 10;       // Lampa resumes only a saved position longer than this
     var CARD_TIMEOUT_MS = 4000;  // fetching the full card; open_card answers within the server's 5 s
     var WATCH_POLL_MS = 200;
     var FOCUS_WAIT_MS = 1000;    // Online Mod focuses an item right after it draws the list
@@ -504,6 +505,17 @@
         });
     }
 
+    // A TV card from TMDB has `name`/`original_name`/`first_air_date` only; Online Mod searches by
+    // `title` and keys positions by `original_title`, so fill those in (on a copy).
+    function normalizeCard(card) {
+        var out = {};
+        for (var k in card) if (Object.prototype.hasOwnProperty.call(card, k)) out[k] = card[k];
+        if (!out.title && out.name) out.title = out.name;
+        if (!out.original_title && out.original_name) out.original_title = out.original_name;
+        if (!out.release_date && out.first_air_date) out.release_date = out.first_air_date;
+        return out;
+    }
+
     function hasOnlineMod() {
         try {
             return !!(Lampa.Component && typeof Lampa.Component.get === 'function' && Lampa.Component.get('online_mod'));
@@ -633,14 +645,16 @@
         }
     }
 
-    // How far an item was watched: the percent Online Mod prints in the item (what the owner sees), else
-    // Lampa's timeline; the position from the timeline (to the second), else from the printed text.
+    // How far an item was watched: Lampa's timeline (a float percent and the exact second) when it knows
+    // the item, else what Online Mod prints in the item. The printed percent is rounded ("0%" for 46 s of
+    // 2 h 49 m), so it never decides alone when the timeline is there.
     function progressOf(el, card, isTv) {
         var text = itemText(el);
         var line = timelineOf(card, isTv, text);
+        var known = !!line && (num(line.percent) > 0 || num(line.time) > 0);
         var m = /\/\s*(\d{1,3})\s*%$/.exec(text);
-        var percent = m ? parseInt(m[1], 10) : (line ? num(line.percent) : 0);
-        var time = line && num(line.time) > 0 ? num(line.time) : seenSeconds(text);
+        var percent = known ? num(line.percent) : (m ? parseInt(m[1], 10) : 0);
+        var time = known && num(line.time) > 0 ? num(line.time) : seenSeconds(text);
         return { text: text, percent: percent, time: time };
     }
 
@@ -718,7 +732,8 @@
             return openCard(c);
         }
         var isTv = c.type === 'tv';
-        fullCard(c.card, c.type, function (card) {
+        fullCard(c.card, c.type, function (fetched) {
+            var card = normalizeCard(fetched);
             var info = cardInfo(card);
             var deadline;
             function onList(items, focused, afterSimilar) {
@@ -740,7 +755,7 @@
                     p = progressOf(items[i], card, isTv);
                 }
                 var timecode = storageField('player_timecode');
-                var resume = p.percent > 0 && p.percent < RESUME_BELOW_PERCENT && timecode !== 'again' && p.time > 0;
+                var resume = p.time > RESUME_MIN_S && p.percent < RESUME_BELOW_PERCENT && timecode !== 'again';
                 // the list is only counted while Online Mod's screen is active: this is the screen we pushed
                 var screen = activeActivity();
                 press(items[i]);

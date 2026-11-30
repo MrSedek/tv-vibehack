@@ -1071,3 +1071,52 @@ test('watch closes the player first', async () => {
     r.stop();
   }
 });
+
+test('watch normalizes a TV card with only name/original_name', async () => {
+  let items;
+  const BARE = { id: 1447, name: 'Ясновидец', original_name: 'Psych', first_air_date: '2006-07-07', number_of_seasons: 8, source: 'tmdb' };
+  const r = await watchRig(BARE, [() => (items = [
+    onlineItem(episode(6, '17 м. из 43 м. / 41%'), { focused: true, viewed: true }),
+  ])]);
+  try {
+    r.Lampa.Utils = { hash: (s) => 'h:' + s };
+    r.Lampa.Timeline = { view: (hash) => (hash === 'h:16Psych' ? { percent: 41, time: 1050, duration: 2580 } : { percent: 0, time: 0, duration: 0 }) };
+    const res = await r.cmd({ cmd: 'watch', id: 1447, type: 'tv' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    const push = r.calls.find((c) => c[0] === 'Activity.push')[1];
+    assert.equal(push.search, 'Ясновидец');
+    assert.equal(push.search_one, 'Ясновидец');
+    assert.equal(push.search_two, 'Psych');
+    assert.equal(push.movie.release_date, '2006-07-07');
+    assert.equal(res.data.resume_s, 1050, 'the hash is built from the original name');
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch reports resume_s when the printed percent rounds to 0', async () => {
+  const r = await watchRig(MOVIE, [() => [
+    onlineItem(voice('Дубляж', '46 с. из 2 ч. 49 м. / 0%'), { focused: true, viewed: true }),
+  ]]);
+  try {
+    r.Lampa.Utils = { hash: (s) => 'h:' + s };
+    r.Lampa.Timeline = { view: (hash) => (hash === 'h:Interstellar' ? { percent: 0.45, time: 46, duration: 10140 } : { percent: 0, time: 0, duration: 0 }) };
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.data.resume_s, 46);
+  } finally {
+    r.stop();
+  }
+});
+
+test('watch falls back to the printed seconds without a timeline', async () => {
+  const r = await watchRig(MOVIE, [() => [
+    onlineItem(voice('Дубляж', '46 с. из 2 ч. 49 м. / 0%'), { focused: true, viewed: true }),
+  ]]);
+  try {
+    const res = await r.cmd({ cmd: 'watch', id: 157336, type: 'movie' });
+    assert.equal(res.data.resume_s, 46);
+  } finally {
+    r.stop();
+  }
+});

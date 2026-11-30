@@ -19,8 +19,8 @@ continue-watching shelf, Lampa). Meant for Docker on a NAS behind a gateway.
 | `tv_continue_list`, `tv_continue` | The launcher's continue-watching shelf; reopen an item that is on it. A Lampa item starts playing through Online Mod, resuming; the answer says what plays |
 | `youtube` | Open a YouTube search or a link in SmartTube beta |
 | `vk_video` | Open a `vk.com/video` / `vkvideo.ru/video` link in the VK app, or (with `query`) VK's search screen: VK takes no text from outside, so the owner dictates the query with the microphone button or types it with the remote |
-| `lampa_play` | Play a movie or series in Lampa through Online Mod, resuming; several matches come back as a choice |
-| `lampa_open` | Open a Lampa section: history, bookmarks, likes, later, main, movies, series |
+| `lampa_play` | Play a movie or series in Lampa through Online Mod, resuming; several matches come back as a choice. Needs bridge 1.5 and Online Mod in Lampa; a `note` says when Lampa has not started playing yet |
+| `lampa_open` | Open a Lampa section: history, bookmarks, likes, later, main, movies, series. Needs bridge 1.5 |
 | `lampa_search`, `lampa_screen`, `lampa_select`, `lampa_nav` | Search Lampa, read its screen, pick an item, move around |
 
 Safety: system settings, the Play Store and package installers can't be opened, and every key is

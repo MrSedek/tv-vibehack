@@ -57,6 +57,8 @@ LAMPA_SEASON_DONE = "последняя серия сезона уже досм�
 LAMPA_AMBIGUOUS_SOURCE = "Online Mod нашёл несколько похожих — выберите на экране"
 LAMPA_TIMECODE_AGAIN = "в настройках Lampa стоит «начинать заново» — фильм начат сначала"
 LAMPA_SHELF_NOT_PLAYING = "Lampa открыта, но не заиграла — посмотри на экран"
+LAMPA_NOT_PLAYING_YET = "Lampa ещё не заиграла — посмотри на экран"
+LAMPA_NO_SOURCES_GENERIC = "Online Mod не нашёл источников для выбранного фильма или сериала"
 LAMPA_CHOOSE_NOTE = "нашлось несколько вариантов: спроси владельца и вызови lampa_play с card и type"
 
 

@@ -27,6 +27,8 @@ def check_link(url: str) -> str:
         or "@" in parsed.netloc
         or port is not None
         or not parsed.path.startswith("/video")
+        or "%2e" in parsed.path.lower()  # no encoded dots: "/video/%2e%2e/away" climbs out of /video
+        or ".." in parsed.path.split("/")
     ):
         raise TvError(VK_ONLY_LINKS)
     return urlunparse((parsed.scheme, host, parsed.path, parsed.params, parsed.query, parsed.fragment))

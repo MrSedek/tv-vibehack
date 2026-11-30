@@ -56,7 +56,7 @@ from tvmcp.errors import (
     lampa_nothing_found,
     lampa_unknown_error,
 )
-from tvmcp.errors import TvError
+from tvmcp.errors import LAMPA_NO_SOURCES_GENERIC, LAMPA_NOT_PLAYING_YET, TvError
 from tvmcp.guard import LampaView
 from tvmcp.remote import RemoteLink
 from tvmcp.tools import build_server
@@ -1158,7 +1158,8 @@ async def test_lampa_play_card_skips_find(lrig):
     bridge.lampa_replies.append(_watch_ok(title="Дюна", item=None, resume_s=None))
     r = await call(server, "lampa_play", card=438631, type="movie")
     assert bridge.calls == [("lampa", "watch", {"id": 438631, "type": "movie"})]
-    assert r == {"playing": "Дюна", "item": None, "resumed_from": None}  # Lampa never showed up in now
+    # Lampa never showed up in now: the answer says so instead of claiming it plays
+    assert r == {"playing": "Дюна", "item": None, "resumed_from": None, "note": LAMPA_NOT_PLAYING_YET}
 
 
 async def test_lampa_play_one_of_and_card_needs_type(lrig):
@@ -1191,8 +1192,59 @@ async def test_lampa_play_maps_plugin_errors(lrig):
 async def test_lampa_play_timecode_again_note(lrig):
     _, bridge, server = lrig
     bridge.lampa_replies.append(_watch_ok(timecode="again", resume_s=None))
+    asyncio.get_running_loop().call_later(0.05, setattr, bridge, "now", LAMPA_NOW)
     r = await call(server, "lampa_play", card=1, type="movie")
     assert r["note"] == LAMPA_TIMECODE_AGAIN
+    # Lampa not playing yet and the timecode note: both, joined
+    bridge.lampa_replies.append(_watch_ok(timecode="again", resume_s=None))
+    r = await call(server, "lampa_play", card=1, type="movie")
+    assert r["note"] == f"{LAMPA_NOT_PLAYING_YET} {LAMPA_TIMECODE_AGAIN}"
+
+
+async def test_lampa_play_paused_fresh_now_does_not_count(lrig):
+    _, bridge, server = lrig
+    bridge.lampa_replies.append(_watch_ok(title="Дюна"))
+    asyncio.get_running_loop().call_later(0.05, setattr, bridge, "now", {**LAMPA_NOW, "state": "paused", "title": "Другое"})
+    r = await call(server, "lampa_play", card=1, type="movie")
+    assert r["note"] == LAMPA_NOT_PLAYING_YET
+    bridge.shelf = [{"key": "k", "app": LAMPA, "title": "Х"}]
+    asyncio.get_running_loop().call_later(0.05, setattr, bridge, "now", {**LAMPA_NOW, "state": "buffering"})
+    r = await call(server, "tv_continue", key="k")
+    assert r["note"] == LAMPA_SHELF_NOT_PLAYING
+
+
+async def test_lampa_play_by_title_does_not_wait_for_an_app_settle(tmp_path, monkeypatch):
+    monkeypatch.setattr(tv_mod, "LAMPA_PLAYING_WAIT_S", 0.0)
+    remote, bridge = FakeRemote(current_app=LAMPA), FakeBridge()
+    bridge.lampa = LampaView(connected=True, settings=False)
+    server = build_server(Tv(make_cfg(tmp_path, app_settle_timeout_s=1.5, lampa_settle_s=0.0), remote, bridge))
+    bridge.lampa_replies.extend([_find(HANNIBAL), _watch_ok()])
+    t0 = time.monotonic()
+    await call(server, "lampa_play", query="ганнибал")
+    assert time.monotonic() - t0 < 1.0  # find leaves no app settle for the watch to sit out
+    assert [c[1] for c in bridge.calls] == ["find", "watch"]
+
+
+async def test_lampa_play_no_sources_without_a_title_is_generic(lrig):
+    _, bridge, server = lrig
+    bridge.lampa_replies.append({"ok": False, "error": "no_sources"})
+    with pytest.raises(ToolError) as e:
+        await server.call_tool("lampa_play", {"card": 123456, "type": "movie"})
+    assert str(e.value).endswith(LAMPA_NO_SOURCES_GENERIC) and "123456" not in str(e.value)
+    bridge.lampa_replies.append({"ok": False, "error": "no_sources", "data": {"title": "Дюна"}})
+    with pytest.raises(ToolError) as e:
+        await server.call_tool("lampa_play", {"card": 1, "type": "movie"})
+    assert str(e.value).endswith(lampa_no_sources("Дюна"))
+    bridge.lampa_replies.extend([_find(HANNIBAL), {"ok": False, "error": "no_sources"}])
+    with pytest.raises(ToolError) as e:
+        await server.call_tool("lampa_play", {"query": "ганнибал"})
+    assert str(e.value).endswith(lampa_no_sources("Ганнибал"))
+
+
+async def test_lampa_play_card_is_bounded(lrig):
+    _, _, server = lrig
+    with pytest.raises(ToolError):
+        await server.call_tool("lampa_play", {"card": 1_000_000_001, "type": "movie"})
 
 
 async def test_lampa_play_nothing_found(lrig):
@@ -1291,6 +1343,13 @@ async def test_youtube_opens_in_smarttube_beta(rig):
     ]
 
 
+async def test_youtube_scheme_link_skips_the_trampoline(tmp_path):
+    remote = FakeRemote()
+    server = build_server(Tv(make_cfg(tmp_path, youtube_link_style="scheme"), remote, FakeBridge()))
+    await call(server, "youtube", query="lofi", play=True)
+    assert remote.sent == [("link", "youtube://search?query=lofi")]
+
+
 async def test_youtube_without_bridge_uses_plain_link(tmp_path):
     remote = FakeRemote()
     server = build_server(Tv(make_cfg(tmp_path), remote, FakeBridge(connected=False)))
@@ -1314,6 +1373,10 @@ async def test_youtube_without_bridge_uses_plain_link(tmp_path):
         "https://vk.com/video-1_2\nx",
         "ftp://vk.com/video-1_2",
         "https://vk.com/feed",
+        "https://vk.com/video/../away.php?to=https%3A%2F%2Fevil.example",
+        "https://vk.com/video/%2e%2e/away.php",
+        "https://vk.com/video/%2E./away.php",
+        "https://vk.com/video/.%2E/away.php",
         "https://vkvideo.ru/feed",
         "https://youtu.be/x",
     ],
@@ -1323,6 +1386,12 @@ async def test_vk_video_link_checked(rig, url):
     with pytest.raises(ToolError, match=VK_ONLY_LINKS):
         await server.call_tool("vk_video", {"url": url})
     assert remote.sent == []
+
+
+async def test_vk_video_plain_id_still_passes(rig):
+    remote, _, server = rig
+    await call(server, "vk_video", url="https://vk.com/video-123_456")
+    assert "vk.com%2Fvideo-123_456" in remote.sent[0][1]
 
 
 async def test_vk_video_link_opens_in_vk_app(rig):

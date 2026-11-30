@@ -29,6 +29,8 @@ from .errors import (
     LAMPA_PLAY_ONE_OF,
     LAMPA_SEASON_DONE,
     LAMPA_SHELF_NOT_PLAYING,
+    LAMPA_NO_SOURCES_GENERIC,
+    LAMPA_NOT_PLAYING_YET,
     LAMPA_TIMECODE_AGAIN,
     LAMPA_PLUGIN_OFFLINE,
     LAMPA_SELECT_ONE_OF,
@@ -73,6 +75,7 @@ MAX_PRESSES = 60  # key presses in one tv_press call
 PRESS_BUDGET_S = 60.0  # a tv_press call stops pressing after this long
 BRIDGE_PACKAGE = "com.gathin.tvbridge"  # its trampoline may show up first when a tvbridge:// link opens
 _LAMPA_POLL_S = 0.05
+_LAMPA_QUIET_OPS = frozenset({"find"})  # change nothing on screen: no settle is left for the next call
 _PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")  # C0, DEL and C1: Enter is the `enter` flag
 _VOLUME_KEYS = {"up": "VOLUME_UP", "down": "VOLUME_DOWN", "mute": "VOLUME_MUTE"}
@@ -256,10 +259,11 @@ class Tv:
                     self._note_lampa_settings()
                 raise
             finally:
-                # The plugin reports Lampa's settings through a slow watcher: give it time before
-                # the next call's guard check (and catch Lampa closing on Back).
-                now = asyncio.get_running_loop().time()
-                self._defer_settle(self._remote.current_app, lampa_until=now + self._cfg.lampa_settle_s)
+                if op not in _LAMPA_QUIET_OPS:
+                    # The plugin reports Lampa's settings through a slow watcher: give it time before
+                    # the next call's guard check (and catch Lampa closing on Back).
+                    now = asyncio.get_running_loop().time()
+                    self._defer_settle(self._remote.current_app, lampa_until=now + self._cfg.lampa_settle_s)
             return self._check_lampa_reply(reply)
 
     # ---- tools ---------------------------------------------------------------------------------
@@ -506,7 +510,8 @@ class Tv:
 
     async def _open_in_app(self, app: str, link: str) -> dict:
         """Open a link in `app` through the bridge's trampoline; without the bridge or an app, as a plain link."""
-        if app and self._bridge.connected:
+        # The bridge's trampoline takes http(s) links only; a scheme link (youtube://) goes as it is.
+        if app and self._bridge.connected and link.lower().startswith(("http://", "https://")):
             return await self._open_trampoline(
                 f"tvbridge://open?app={quote(app, safe='')}&url={quote(link, safe='')}", link
             )
@@ -532,20 +537,26 @@ class Tv:
         while True:
             now = self._bridge.now
             fresh = self._bridge.now_at != since
-            if fresh and isinstance(now, dict) and now.get("app") == self._cfg.lampa_package and pick_source(now):
+            if (
+                fresh
+                and isinstance(now, dict)
+                and now.get("app") == self._cfg.lampa_package
+                and now.get("state") == "playing"  # not paused or buffering: that may be an old session
+            ):
                 return now
             if loop.time() >= deadline:
                 return None
             await asyncio.sleep(_LAMPA_POLL_S)
 
     @staticmethod
-    def _lampa_failure(reply: dict, title: str) -> TvError:
+    def _lampa_failure(reply: dict, title: str | None) -> TvError:
         code = reply.get("error")
         data = reply.get("data") if isinstance(reply.get("data"), dict) else {}
         if code == "no_online_mod":
             return TvError(LAMPA_NO_ONLINE_MOD)
         if code == "no_sources":
-            return TvError(lampa_no_sources(data.get("title") or title))
+            known = data.get("title") or title
+            return TvError(lampa_no_sources(known) if known else LAMPA_NO_SOURCES_GENERIC)
         if code == "ambiguous_source":
             return TvError(LAMPA_AMBIGUOUS_SOURCE)
         if code == "season_done":
@@ -562,7 +573,7 @@ class Tv:
         query = query.strip() if query and query.strip() else None
         if (query is None) == (card is None):
             raise TvError(LAMPA_PLAY_ONE_OF)
-        title = query or str(card)
+        title = query  # None on the card path until the plugin or the choice tells it
         if card is None:
             found = await self._lampa("find", query=query)
             if found.get("ok") is False:
@@ -594,8 +605,13 @@ class Tv:
             "item": data.get("item"),
             "resumed_from": data.get("resume_s"),
         }
+        notes = []
+        if now is None:
+            notes.append(LAMPA_NOT_PLAYING_YET)
         if data.get("timecode") == "again":
-            out["note"] = LAMPA_TIMECODE_AGAIN
+            notes.append(LAMPA_TIMECODE_AGAIN)
+        if notes:
+            out["note"] = " ".join(notes)  # both notes, when both apply
         return out
 
     async def lampa_open(

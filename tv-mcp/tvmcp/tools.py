@@ -207,11 +207,11 @@ def build_server(tv: Tv) -> MCPServer:
         "title and starts it through Online Mod, resuming where the owner stopped (or the next episode). "
         "Give exactly one of query (the title; year and type narrow it down) or card with type (a TMDB id "
         "from an earlier answer). If several titles fit it answers with choose: ask the owner and call "
-        "again with card and type. Opens Lampa first if it is not in front.",
+        "again with card and type. Opens Lampa first if it is not in front. If Lampa has not started playing within a few seconds the answer carries a note to look at the screen (joined with the restart-from-the-beginning note when both apply).",
     )
     async def lampa_play(
         query: Annotated[str | None, Field(max_length=200, description="Title to play")] = None,
-        card: Annotated[int | None, Field(ge=1, description="TMDB id from a choose answer")] = None,
+        card: Annotated[int | None, Field(ge=1, le=1_000_000_000, description="TMDB id from a choose answer")] = None,
         type: Annotated[Literal["movie", "tv"] | None, Field(description="movie or tv; needed with card")] = None,
         year: Annotated[int | None, Field(ge=1850, le=2100, description="Release year, with query")] = None,
     ) -> Result:

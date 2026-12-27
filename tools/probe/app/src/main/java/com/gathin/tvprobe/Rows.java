@@ -70,7 +70,6 @@ final class Rows {
         List<Map<String, String>> found = dump(cr, TvContract.Channels.CONTENT_URI, "channels");
         for (Map<String, String> c : found) {
             String pkg = c.getOrDefault("package_name", "");
-            hasSystemKeyColumn |= c.containsKey("system_channel_key");
             if (!SMARTTUBE.contains(pkg) && !LAMPA.equals(pkg)) {
                 otherChannels.merge(pkg, 1, Integer::sum);
                 continue;
@@ -143,6 +142,7 @@ final class Rows {
             if (c == null) throw new IllegalStateException("no answer for " + uri);
             log.append("\n== ").append(what).append(": ").append(c.getCount()).append(" rows, columns ")
                     .append(Arrays.toString(c.getColumnNames())).append('\n');
+            hasSystemKeyColumn |= c.getColumnIndex("system_channel_key") >= 0;
             while (c.moveToNext()) {
                 Map<String, String> m = new LinkedHashMap<>();
                 for (int k = 0; k < c.getColumnCount(); k++) {

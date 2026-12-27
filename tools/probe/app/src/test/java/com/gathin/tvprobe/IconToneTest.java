@@ -1,5 +1,6 @@
 package com.gathin.tvprobe;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -74,6 +75,21 @@ public class IconToneTest {
     public void figureWithGapsIsNotAPlate() {
         int[] a = IconTone.stencil(draw((x, y) -> y < 6 && (x < 8 || x > 11) ? 0 : 0xFF8BC34A), N);
         assertEquals(255, at(a, 20, 20));
+    }
+
+    @Test
+    public void seeThroughIconBecomesSolid() {
+        int[] a = IconTone.stencil(draw((x, y) -> middle(x, y) ? 0x99FFFFFF : 0), N);
+        assertEquals(255, at(a, 20, 20));
+        assertEquals(0, at(a, 5, 5));
+    }
+
+    @Test
+    public void visiblePartIsASquareAroundTheDrawing() {
+        int[] a = new int[N * N];
+        for (int y = 10; y < 20; y++) for (int x = 4; x < 34; x++) a[y * N + x] = 255;
+        assertArrayEquals(new int[]{4, 0, 30}, IconTone.visible(a, N));
+        assertArrayEquals(new int[]{0, 0, N}, IconTone.visible(new int[N * N], N));
     }
 
     @Test

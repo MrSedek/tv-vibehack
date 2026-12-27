@@ -60,10 +60,10 @@
 **Даёт:** ответы для плана рядов: видны ли ряды, картинки, порядок, задержка обновления, приходят ли сообщения об изменениях,
 запускаются ли записи, считается ли отключённый лаунчер установленным, как выглядят значки в один цвет.
 
-- [ ] **Шаг 1.** Тесты трафарета: `launcher/gradlew -p tools/probe testDebugUnitTest`. Ожидается 8 пройденных в `IconToneTest`.
-- [ ] **Шаг 2.** Сборка: `launcher/gradlew -p tools/probe assembleDebug`. Ожидается `app-debug.apk`.
-- [ ] **Шаг 3.** Проверить на эмуляторе Android TV 10 с подставными рядами: запрос разрешения, ряды, замер, значки, «Назад».
-- [ ] **Шаг 4.** Коммит `Add throwaway probe for shared TV rows`.
+- [x] **Шаг 1.** Тесты трафарета: `launcher/gradlew -p tools/probe testDebugUnitTest`. Ожидается 10 пройденных в `IconToneTest`.
+- [x] **Шаг 2.** Сборка: `launcher/gradlew -p tools/probe assembleDebug`. Ожидается `app-debug.apk`.
+- [x] **Шаг 3.** Проверить на эмуляторе Android TV 10 с подставными рядами: запрос разрешения, ряды, замер, значки, «Назад».
+- [x] **Шаг 4.** Коммит `Add throwaway probe for shared TV rows`.
 - [ ] **Шаг 5.** Владелец ставит пробу на телевизор и присылает фотографии экрана рядов (после обеих проверок) и экрана значков.
 - [ ] **Шаг 6.** Записать выводы в документ, раздел «Данные»: что подтвердилось, что нет.
 
@@ -81,6 +81,7 @@ static int Tone.paper(int fill), menuText(int fill)
 static int Tone.mix(int from, int to, double share)
 static double Tone.contrast(int a, int b)
 static int[] IconTone.stencil(int[] argb, int size)
+static int[] IconTone.visible(int[] alpha, int size)   // квадрат вокруг рисунка: слева, сверху, сторона
 ```
 
 - [ ] **Шаг 1.** Тесты. Все цвета с альфой `0xFF`.
@@ -173,7 +174,8 @@ layout:                          scrollFor(-1)==0, scrollFor(0)==224, scrollFor(
 - [ ] **Шаг 2.** Запустить тесты. Ожидается ошибка сборки.
 - [ ] **Шаг 3.** Реализовать. `encode` пишет строки вида `v1`, `dock:a,b`, `order:…`, `hidden:…`, `tinted:true`
   (без `org.json`: его нет в обычных тестах). Незнакомые строки пропускать, без `v1` считать повреждённым.
-  `AppCatalog`: у `AdaptiveIconDrawable` брать передний слой и рисовать его в 1,5 раза больше трафарета, как `toned()` в пробе; трафарет 96×96, `ALPHA_8`.
+  `AppCatalog`: у `AdaptiveIconDrawable` брать передний слой и рисовать его в 1,5 раза больше трафарета, как `toned()` в пробе; трафарет 96×96, `ALPHA_8`,
+  рисунок увеличен до краёв, но не больше чем в 1,6 раза, как там же.
 - [ ] **Шаг 4.** Запустить тесты. Ожидается: пройдены.
 - [ ] **Шаг 5.** Коммит `Keep dock, order and hidden apps on the TV`.
 

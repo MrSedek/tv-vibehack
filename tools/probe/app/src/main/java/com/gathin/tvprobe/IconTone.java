@@ -17,13 +17,37 @@ final class IconTone {
     /** @param argb size*size non-premultiplied pixels; returns alpha 0..255 per pixel. */
     static int[] stencil(int[] argb, int size) {
         int[] box = bounds(argb, size);
-        if (box == null) return new int[argb.length];
+        if (box == null) return strengthen(argb);
         if (isPlate(argb, size, box)) {
             int[] out = liftFromPlate(argb, size, box);
             float share = coverage(out) / Math.max(1f, coverageOf(argb));
             if (share >= 0.03f && share <= 0.72f) return out;
         }
         return shades(argb);
+    }
+
+    /** Square around the visible part of a stencil: left, top, side; the whole icon when it is empty. */
+    static int[] visible(int[] alpha, int size) {
+        int l = size, t = size, r = 0, b = 0;
+        for (int i = 0; i < alpha.length; i++) {
+            if (alpha[i] < 40) continue;
+            l = Math.min(l, i % size);
+            t = Math.min(t, i / size);
+            r = Math.max(r, i % size + 1);
+            b = Math.max(b, i / size + 1);
+        }
+        if (r <= l) return new int[]{0, 0, size};
+        int side = Math.max(r - l, b - t);
+        return new int[]{(l + r - side) / 2, (t + b - side) / 2, side};
+    }
+
+    /** A see-through icon (system glyphs) has no solid pixels: make its strongest one solid. */
+    private static int[] strengthen(int[] argb) {
+        int max = 0;
+        for (int p : argb) max = Math.max(max, p >>> 24);
+        int[] out = new int[argb.length];
+        if (max > 0) for (int i = 0; i < argb.length; i++) out[i] = (argb[i] >>> 24) * 255 / max;
+        return out;
     }
 
     /** Bounding box of the opaque part: left, top, right, bottom (exclusive), or null when empty. */

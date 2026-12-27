@@ -11,6 +11,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -77,14 +78,13 @@ public class ProbeActivity extends Activity {
         super.onCreate(state);
         density = getResources().getDisplayMetrics().density;
         prefs = getSharedPreferences("probe", MODE_PRIVATE);
-        timing = prefs.getString("timing", "");
         LinearLayout root = column();
         root.setBackgroundColor(FILL);
         root.setPadding(dp(36), dp(20), dp(36), 0);
         bar = new LinearLayout(this);
         root.addView(bar);
         body = column();
-        body.setPadding(0, dp(8), 0, dp(24));
+        body.setPadding(0, dp(4), 0, dp(24));
         ScrollView scroll = new ScrollView(this);
         scroll.setFocusable(true);
         scroll.addView(body);
@@ -179,12 +179,15 @@ public class ProbeActivity extends Activity {
         line(Build.MODEL + ", Android " + Build.VERSION.RELEASE + ", сборка " + Build.VERSION.INCREMENTAL, 14, false);
         StringBuilder apps = new StringBuilder("SmartTube: ").append(smart == null ? "не найден" : smart + " " + version(smart))
                 .append(" · Lampa: ").append(Rows.state(this, Rows.LAMPA)).append(' ').append(version(Rows.LAMPA))
-                .append(" · штатный лаунчер:");
+                .append(" · лаунчеры:");
         for (String l : Rows.LAUNCHERS) {
             String s = Rows.state(this, l);
             if (!s.equals("нет")) apps.append(' ').append(l).append(' ').append(s);
         }
         line(apps.toString(), 14, false);
+        for (String done : new String[]{prefs.getString("timing.smart", ""), prefs.getString("timing.lampa", "")}) {
+            if (!done.isEmpty()) line(done, 16, true);
+        }
         if (!timing.isEmpty()) line(timing, 18, true);
         if (rows.error != null) line("Ошибка: " + rows.error, 18, true);
         if (rows.rows.isEmpty()) line("Рядов SmartTube и Lampa телевизор не отдал.", 20, true);
@@ -202,11 +205,11 @@ public class ProbeActivity extends Activity {
     private void row(Rows.Row r) {
         LinearLayout h = new LinearLayout(this);
         h.setGravity(Gravity.CENTER_VERTICAL);
-        h.setPadding(0, dp(5), 0, dp(5));
+        h.setPadding(0, dp(3), 0, dp(3));
         ImageView pic = new ImageView(this);
         pic.setBackgroundColor(TILE);
         pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        h.addView(pic, new LinearLayout.LayoutParams(dp(96), dp(54)));
+        h.addView(pic, new LinearLayout.LayoutParams(dp(71), dp(40)));
         LinearLayout texts = column();
         texts.setPadding(dp(12), 0, 0, 0);
         h.addView(texts);
@@ -219,13 +222,15 @@ public class ProbeActivity extends Activity {
             if (i.position > 0) t.append(" [").append(i.position / 60000).append(" из ").append(i.duration / 60000).append(" мин]");
         }
         String app = Rows.LAMPA.equals(r.pkg) ? "Lampa" : Rows.SMARTTUBE.contains(r.pkg) ? "SmartTube" : r.pkg;
-        text(texts, app + " · " + r.title + ": " + r.items.size(), 17, true);
-        text(texts, t.toString(), 14, false);
-        TextView note = text(texts, r.items.isEmpty() ? "пусто" : "картинка загружается", 12, false);
-        if (!r.items.isEmpty()) loadPicture(r.items.get(0).poster, pic, note);
+        String head = app + " · " + r.title + ": " + r.items.size();
+        TextView title = text(texts, head, 15, true);
+        text(texts, r.items.isEmpty() ? "пусто" : t.toString(), 13, false).setSingleLine(true);
+        if (r.items.isEmpty()) return;
+        if (r.items.get(0).poster.isEmpty()) title.setText(head + "   ·   без картинки");
+        else loadPicture(r.items.get(0).poster, pic, title, head);
     }
 
-    private void loadPicture(String address, ImageView into, TextView note) {
+    private void loadPicture(String address, ImageView into, TextView title, String head) {
         io.execute(() -> {
             String said;
             Bitmap bmp = null;
@@ -250,7 +255,7 @@ public class ProbeActivity extends Activity {
             String full = said + ", " + u.getScheme() + "://" + u.getHost();
             ui.post(() -> {
                 if (shown != null) into.setImageBitmap(shown);
-                note.setText(full);
+                title.setText(head + "   ·   " + full);
             });
         });
     }
@@ -279,12 +284,13 @@ public class ProbeActivity extends Activity {
     }
 
     private void startTiming(String pkg) {
-        prefs.edit().remove("pending").apply();
+        prefs.edit().remove("pending").remove(Rows.LAMPA.equals(pkg) ? "timing.lampa" : "timing.smart").apply();
         returnedAt = SystemClock.elapsedRealtime();
         noticedAt = 0;
         boolean lampa = Rows.LAMPA.equals(pkg);
         if (!lampa) {
-            sendBroadcast(new Intent("com.gathin.tvprobe.REFRESH").setComponent(new ComponentName(pkg,
+            // The ordinary queue can be minutes long on a busy TV.
+            sendBroadcast(new Intent("com.gathin.tvprobe.REFRESH").addFlags(Intent.FLAG_RECEIVER_FOREGROUND).setComponent(new ComponentName(pkg,
                     "com.liskovsoft.leanbackassistant.channels.UpdateChannelsReceiver")));
         }
         timing = (lampa ? "Lampa" : "SmartTube") + ": жду обновления истории, до 90 секунд. Не уходите с экрана.";
@@ -313,7 +319,8 @@ public class ProbeActivity extends Activity {
                 timing += noticedAt > 0
                         ? String.format(Locale.ROOT, ", телевизор сообщил об изменениях через %.0f с", (noticedAt - since) / 1000f)
                         : ", сообщений об изменениях не было";
-                prefs.edit().putString("timing", timing).apply();
+                prefs.edit().putString(lampa ? "timing.lampa" : "timing.smart", timing).apply();
+                timing = "";
                 rows = r;
                 save(r);
                 if (!showingIcons) showRows();
@@ -374,7 +381,15 @@ public class ProbeActivity extends Activity {
         src.getPixels(px, 0, ICON, 0, 0, ICON, ICON);
         int[] alpha = IconTone.stencil(px, ICON);
         for (int i = 0; i < px.length; i++) px[i] = alpha[i] << 24 | 0xFFFFFF;
-        return Bitmap.createBitmap(px, ICON, ICON, Bitmap.Config.ARGB_8888);
+        Bitmap white = Bitmap.createBitmap(px, ICON, ICON, Bitmap.Config.ARGB_8888);
+        // Same visual size for every app: enlarge the drawing itself, but not more than 1.6 times.
+        int[] v = IconTone.visible(alpha, ICON);
+        float side = Math.max(v[2], ICON / 1.6f), left = v[0] - (side - v[2]) / 2f, top = v[1] - (side - v[2]) / 2f;
+        Bitmap fitted = Bitmap.createBitmap(ICON, ICON, Bitmap.Config.ARGB_8888);
+        Canvas f = new Canvas(fitted);
+        f.scale(ICON / side, ICON / side);
+        f.drawBitmap(white, -left, -top, new Paint(Paint.FILTER_BITMAP_FLAG));
+        return fitted;
     }
 
     // ---- small helpers ----------------------------------------------------------------------------
@@ -397,7 +412,7 @@ public class ProbeActivity extends Activity {
         File dir = getExternalFilesDir(null);
         if (dir == null) return;
         try (FileOutputStream out = new FileOutputStream(new File(dir, "rows.txt"))) {
-            out.write((timing + "\n" + r.log).getBytes(StandardCharsets.UTF_8));
+            out.write((prefs.getString("timing.smart", "") + "\n" + prefs.getString("timing.lampa", "") + "\n" + r.log).getBytes(StandardCharsets.UTF_8));
         } catch (Exception ignored) {
         }
     }
@@ -424,7 +439,7 @@ public class ProbeActivity extends Activity {
     }
 
     private void line(String s, int size, boolean strong) {
-        text(body, s, size, strong).setPadding(0, dp(5), 0, dp(2));
+        text(body, s, size, strong).setPadding(0, dp(3), 0, dp(1));
     }
 
     private TextView text(LinearLayout into, String s, int size, boolean strong) {

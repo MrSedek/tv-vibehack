@@ -38,14 +38,14 @@
 - Produces (`module.exports` in Node, closure variable `core` in Lampa):
   - `isSerial(movie): boolean`, `cardKey(movie): 'tv_1' | 'movie_1'`
   - `seasonsOf(movie, rec): [[season, count]]`, specials (season 0) excluded
-  - `hashes(movie, season, episode, hash): string[]`; second form with `:` for seasons above 10
-  - `findEpisode(movie, seasons, fileHash, hash): {season, episode} | null`
+  - `fileHash(movie, season, episode, hash): string`, with `:` for seasons above 10, so 11x5 is not 1x15
+  - `findEpisode(movie, seasons, wanted, hash): {season, episode} | null`
   - `target(movie, rec, view, now): {season, episode} | null`, where `view(season, episode)` returns `{percent, updated}`
   - `shiftChoice(choice, from, to): choice`
   - `voiceOf(text): string`
-  - `decide(rows, goal): {action: 'play'|'similar'|'wait'|'stop', index?, reason?}` with rows `{hash, label, voice}` and goal `{hashes, label, voice, similar}`
+  - `decide(rows, goal): {action: 'play'|'similar'|'wait'|'stop', index?, reason?}` with rows `{hash, label, voice}` and goal `{hash, label, voice, similar}`
 
-- [ ] **Step 1:** Write `core.test.js` covering: unfinished episode is continued; 90 % moves on; season rollover; unaired next episode gives `null`; newer launch beats older timeline; no record gives `null`; film and series with the same id get different keys; both hash forms for season 11; `findEpisode` round trip; `shiftChoice` moves `season` and `season_id`; `voiceOf('360p ~ 1080p / Studio / id: 1') === 'Studio'`; every `decide` outcome (single match, wrong voice, film with several voices, similar known/unknown, empty list, episode missing).
+- [ ] **Step 1:** Write `core.test.js` covering: unfinished episode is continued; 90 % moves on; season rollover; unaired next episode gives `null`; newer launch beats older timeline; no record gives `null`; film and series with the same id get different keys; season 11 episode 5 not mixed up with 1x15; `findEpisode` round trip; `shiftChoice` moves `season` and `season_id`; `voiceOf('360p ~ 1080p / Studio / id: 1') === 'Studio'`; every `decide` outcome (single match, wrong voice, film with several voices, similar known/unknown, empty list, episode missing).
 - [ ] **Step 2:** `node --test lampa/test/core.test.js`, expected FAIL (module missing).
 - [ ] **Step 3:** Implement `core`.
 - [ ] **Step 4:** Same command, expected PASS.

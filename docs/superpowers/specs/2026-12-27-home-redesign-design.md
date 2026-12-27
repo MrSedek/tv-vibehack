@@ -202,6 +202,7 @@ Lampa, установленная отдельным приложением (н�
 Хранилище TvProvider, `androidx.tvprovider` не нужен: хватает `android.media.tv.TvContract`.
 
 - Разрешение `android.permission.READ_TV_LISTINGS` (dangerous). Установщик выдаёт его через `pm grant`, запасной путь: системный запрос.
+  Дополнительно объявить `com.android.providers.tv.permission.READ_EPG_DATA` (normal, выдаётся само): часть сборок Android TV проверяет и его.
 - Без системных прав запрос с `selection` вызывает `SecurityException`: фильтровать после чтения; можно использовать параметры URI
   (`package`, `preview`, `channel`). Чужие строки видны при `searchable = 1`; у обоих приложений так.
 - Столбец `browsable` не учитывать: его выставляет штатный лаунчер, а он отключён.

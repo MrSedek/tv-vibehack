@@ -253,6 +253,48 @@ const tests = {
         assert.deepEqual(await t.notes(), ['Серии 3 пока нет в источнике'])
     },
 
+    async 'несколько плагинов: источник спрашивают один раз'(t) {
+        await t.page.evaluate(() => window.fakeOnline.addOther())
+        await t.card('tv')
+        assert.deepEqual(await t.button(), { text: 'Смотреть сразу', focus: true, first: true })
+        await t.enter()
+        await t.wait(400)
+        const items = await t.page.$$eval('.selectbox .selectbox-item__title', (els) => els.map((e) => e.textContent))
+        assert.deepEqual(items, ['Тестовый источник', 'Другой источник'])
+        await t.shot('sources')
+        await t.page.keyboard.press('ArrowDown')
+        await t.enter()
+        await t.rows()
+        await t.press(2)
+        assert.deepEqual(await t.played(), ['S1 / Серия 2'])
+        await t.back()
+        assert.equal((await t.button()).text, 'Продолжить: сезон 1, серия 2')
+        await t.enter()
+        await t.wait(800)
+        assert.deepEqual(await t.played(), ['S1 / Серия 2'])
+        assert.equal(await t.page.evaluate(() => Lampa.Activity.active().component), 'other_online')
+        // Для новой карточки источник уже известен
+        await t.back()
+        await t.card('movie')
+        await t.enter()
+        await t.rows()
+        assert.equal(await t.page.evaluate(() => Lampa.Activity.active().component), 'other_online')
+    },
+
+    async 'источник с незнакомым списком: честно говорим, что не запомнили'(t) {
+        await t.page.evaluate(() => window.fakeOnline.addOther())
+        await t.set({ unknown: true })
+        await t.card('tv')
+        await t.enter()
+        await t.wait(400)
+        await t.page.keyboard.press('ArrowDown')
+        await t.enter()
+        await t.rows()
+        await t.press(1)
+        assert.deepEqual(await t.played(), ['S1 / Серия 1'])
+        assert.deepEqual(await t.notes(), ['Быстрый запуск не смог запомнить просмотр (other_online)'])
+    },
+
     async '«Назад» и ручное нажатие отменяют автозапуск'(t) {
         await manual(t, 'tv', { row: 1 })
         await t.played()

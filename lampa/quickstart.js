@@ -257,12 +257,33 @@
         })[0];
     }
 
+    // null: плагинов несколько, и какой нужен, ещё не знаем
     function choosePlugin(rec) {
         var all = plugins();
 
         return (rec && pluginBy(rec.component)) ||
             pluginBy(Lampa.Storage.get(LAST_PLUGIN, '') + '') ||
             (all.length === 1 ? all[0] : null);
+    }
+
+    function askPlugin(done) {
+        var enabled = Lampa.Controller.enabled().name;
+
+        Lampa.Select.show({
+            title: tr('quickstart_source'),
+            items: plugins().map(function (plugin) {
+                return { title: plugin.name, subtitle: plugin.description, component: plugin.component };
+            }),
+            onSelect: function (item) {
+                Lampa.Controller.toggle(enabled);
+                Lampa.Storage.set(LAST_PLUGIN, item.component);
+
+                done();
+            },
+            onBack: function () {
+                Lampa.Controller.toggle(enabled);
+            }
+        });
     }
 
     // Активный экран, если это список онлайн-плагина
@@ -322,7 +343,14 @@
         var screen = onlineScreen();
         var hash = e.data && e.data.timeline && e.data.timeline.hash;
 
-        if (!screen || !hash || hash == 0 || session.activity !== screen.activity || !session.file) return;
+        if (!screen) return;
+
+        // На телевизоре нет консоли, поэтому о незнакомом источнике говорим вслух
+        var giveUp = function () {
+            Lampa.Noty.show(tr('quickstart_not_saved').replace('{source}', screen.component));
+        };
+
+        if (!hash || hash == 0 || session.activity !== screen.activity || !session.file) return giveUp();
 
         var movie = normalize(screen.movie);
         var old = records()[core.cardKey(movie)];
@@ -338,7 +366,7 @@
 
             var found = core.findEpisode(movie, rec.seasons, hash + '', Lampa.Utils.hash);
 
-            if (!found) return;
+            if (!found) return giveUp();
 
             rec.season = found.season;
             rec.episode = found.episode;
@@ -448,16 +476,15 @@
         return movie;
     }
 
-    // Что произойдёт по кнопке. null: запускать нечем, кнопка не нужна
+    // Что произойдёт по кнопке. null: онлайн-плагинов нет, кнопка не нужна
     function planFor(movie) {
+        if (!plugins().length) return null;
+
         var rec = records()[core.cardKey(movie)];
         var plugin = choosePlugin(rec);
+        var plan = { title: tr('quickstart_open'), component: plugin && plugin.component };
 
-        if (!plugin) return null;
-
-        var plan = { title: tr('quickstart_open'), component: plugin.component };
-
-        if (!rec || rec.component !== plugin.component) return plan;
+        if (!plugin || !rec || rec.component !== plugin.component) return plan;
 
         var road = function (season, episode) {
             var link = Lampa.Timeline.link ? Lampa.Timeline.link(movie, season, episode) : undefined;
@@ -501,6 +528,7 @@
         var plan = planFor(movie);
 
         if (!plan) return;
+        if (!plan.component) return askPlugin(function () { launch(movie); });
         if (plan.component === onlineMod.name) onlineMod.write(movie, plan.state, plan.from, plan.to);
         if (plan.goal) autostart.start(plan.component, movie, plan.goal);
 
@@ -624,6 +652,16 @@
                 ru: 'Продолжить: сезон {season}, серия {episode}',
                 uk: 'Продовжити: сезон {season}, серія {episode}',
                 en: 'Continue: season {season}, episode {episode}'
+            },
+            quickstart_source: {
+                ru: 'Чем смотреть? Запомню выбор',
+                uk: 'Чим дивитися? Запам\'ятаю вибір',
+                en: 'Which source? It will be remembered'
+            },
+            quickstart_not_saved: {
+                ru: 'Быстрый запуск не смог запомнить просмотр ({source})',
+                uk: 'Швидкий запуск не зміг запам\'ятати перегляд ({source})',
+                en: 'Quick start could not remember this one ({source})'
             },
             quickstart_no_voice: {
                 ru: 'Озвучка «{voice}» не найдена, выберите другую',

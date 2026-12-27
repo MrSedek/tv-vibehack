@@ -1,6 +1,7 @@
 /*
  * Тестовый источник. Повторяет снаружи online_mod (экран, строки, ключи хранилища, вызов плеера),
  * но ничего не ищет и никуда не ходит. Поведение задаёт window.fakeOnline.
+ * window.fakeOnline.addOther() ставит второй плагин с разметкой Online Prestige.
  */
 (function () {
     'use strict';
@@ -12,6 +13,17 @@
         similars: [],
         opened: 0
     };
+
+    // Строка Online Prestige: полоса прогресса внутри, озвучка отдельно не подписана
+    function rowPrestige(title, view) {
+        var line = $('<div class="online-prestige online-prestige--full selector"><div class="online-prestige__body">' +
+            '<div class="online-prestige__title"></div><div class="online-prestige__timeline"></div></div></div>');
+
+        line.find('.online-prestige__title').text(title);
+        if (!config.unknown) line.find('.online-prestige__timeline').append(Lampa.Timeline.render(view));
+
+        return line;
+    }
 
     function row(title, quality) {
         return $('<div class="online selector"><div class="online__body"><div class="online__title"></div>' +
@@ -100,11 +112,17 @@
                 return { title: voice, quality: '360p ~ 1080p', hash: title };
             });
 
+            var other = object.component !== 'online_mod';
+
             scroll.clear();
             self.activity.loader(false);
+
+            // У Prestige первой идёт строка с историей, серии в ней нет
+            if (other) append($('<div class="online-prestige online-prestige-watched selector">История</div>'), function () {});
+
             items.forEach(function (item) {
                 var view = Lampa.Timeline.view(Lampa.Utils.hash(item.hash));
-                var element = row(item.title, item.quality).append(Lampa.Timeline.render(view));
+                var element = other ? rowPrestige(item.title, view) : row(item.title, item.quality).append(Lampa.Timeline.render(view));
 
                 element.find('.online__quality').append(Lampa.Timeline.details(view, ' / '));
                 append(element, function () {
@@ -139,18 +157,28 @@
         };
     }
 
-    function open(movie) {
-        Lampa.Component.add('online_mod', component);
-        Lampa.Activity.push({
-            url: '', title: 'Онлайн', component: 'online_mod', page: 1,
-            search: movie.title, search_one: movie.title, search_two: movie.original_title, movie: movie
-        });
+    function open(name) {
+        return function (movie) {
+            Lampa.Component.add(name, component);
+            Lampa.Activity.push({
+                url: '', title: 'Онлайн', component: name, page: 1,
+                search: movie.title, search_one: movie.title, search_two: movie.original_title, movie: movie
+            });
+        };
     }
 
-    Lampa.Manifest.plugins = {
-        type: 'video', name: 'Тестовый источник', component: 'online_mod',
-        onContextMenu: function () { return { name: 'Смотреть', description: '' }; },
-        onContextLauch: open
+    function register(name, title) {
+        Lampa.Manifest.plugins = {
+            type: 'video', name: title, component: name,
+            onContextMenu: function () { return { name: 'Смотреть', description: '' }; },
+            onContextLauch: open(name)
+        };
+    }
+
+    register('online_mod', 'Тестовый источник');
+
+    config.addOther = function () {
+        register('other_online', 'Другой источник');
     };
 
     Lampa.Listener.follow('full', function (e) {
@@ -158,7 +186,7 @@
 
         var button = $('<div class="full-start__button selector view--online_mod"><span>Тестовый источник</span></div>');
 
-        button.on('hover:enter', function () { open(e.data.movie); });
+        button.on('hover:enter', function () { open('online_mod')(e.data.movie); });
         e.object.activity.render().find('.view--torrent').after(button);
     });
 })();
